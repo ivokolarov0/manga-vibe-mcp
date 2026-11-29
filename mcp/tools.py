@@ -394,6 +394,8 @@ SETTINGS = {
     "library_listing": ("Library listing", ["lazy", "paged"]),
     "library_page_size": ("Series per page", [40, 80, 120]),
     "library_view": ("Library view", ["grid", "list"]),
+    "shelf_spine_size": ("Shelf spine size: bigger spines are easier to read, smaller ones fit more volumes on a row",
+                         ["small", "medium", "large"]),
     "reader_mode": ("Default reading mode", ["paged", "vertical"]),
     "reader_fit": ("Fit", ["screen", "width", "height", "original"]),
     "auto_fullscreen": ("Fullscreen on first tap", [True, False]),
