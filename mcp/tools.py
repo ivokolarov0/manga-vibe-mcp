@@ -404,6 +404,8 @@ SETTINGS = {
     "shelf_overlap": ("Bookshelf overlap: % of a cover the book before it hides, 0-55 (only while covers show)", None),
     "shelf_eye": ("Bookshelf view from above: px, 0-420; higher shows more of the paper on top", None),
     "shelf_wood": ("Bookshelf wood", ["oak", "walnut", "birch", "white"]),
+    "shelf_ribbon": ("Bookshelf: where the volume being read shows its ribbon (auto: the face that shows more)",
+                     ["auto", "spine", "cover"]),
     "reader_mode": ("Default reading mode", ["paged", "vertical"]),
     "reader_fit": ("Fit", ["screen", "width", "height", "original"]),
     "reader_spread": ("Two pages side by side (off, on wide screens, always)", ["off", "auto", "on"]),
