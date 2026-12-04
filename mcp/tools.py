@@ -416,6 +416,8 @@ SETTINGS = {
                        ["hide", "always", "room"]),
     "reader_drawer_side": ("Reading hand", ["right", "left"]),
     "reader_tap_layout": ("Tap zones", ["default", "one-handed", "off"]),
+    "reader_progress": ("Reader progress line: along which edge of the screen, or hidden",
+                        ["bottom", "top", "left", "right", "hidden"]),
     "reader_volume_keys": ("Android app: volume buttons turn pages", [True, False]),
     "overlay_opacity": ("Overlay box background (%)", [100, 75, 50, 25, 0]),
     "overlay_outline": ("Overlay text outline", ["off", "thin", "thick"]),
