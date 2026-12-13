@@ -450,6 +450,74 @@ def test_reload_frees_the_old_hub():
         loop.close()
 
 
+needs_api_63 = pytest.mark.skipif(getattr(__import__("app.plugins").plugins, "API_VERSION", 0) < 63,
+                                  reason="needs MangaVibe with Plugin API 63 (the features of #392-#406)")
+
+
+@needs_api_63
+def test_the_newer_settings_and_filters(client, key):
+    """Crop, wide pages and their split order, auto-scroll; the content rating filter (MangaVibe #397-#404, #418)."""
+    mcp = Mcp(client, key)
+    s = mcp.ok("settings_get")["settings"]
+    assert s["reader_split_order"]["values"] == ["right", "left", "auto"] and s["reader_wide"]["yours"] is True
+    try:
+        mcp.ok("settings_change", values={"reader_wide": "split", "reader_split_order": "left", "reader_scroll_speed": "7",
+                                          "reader_crop": "on", "reader_scroll_touch": "pause"})
+        got = client.get("/api/settings").json()
+        assert (got["reader_wide"], got["reader_split_order"], got["reader_scroll_speed"]) == ("split", "left", 7)
+        assert mcp.call("settings_change", values={"reader_split_order": "middle"})["isError"]
+    finally:
+        client.put("/api/settings", json={"reader_wide": "whole", "reader_split_order": "right", "reader_scroll_speed": 5,
+                                          "reader_crop": "off", "reader_scroll_touch": "resume"})
+    assert mcp.ok("library_filters")["filters"]["rating"]["values"]["mature"] == "Mature"
+    assert mcp.ok("library_search", rating=["unrated"])["total"] >= 1
+
+
+@needs_api_63
+def test_bookmarks_and_collections_tools(client, key):
+    mcp = Mcp(client, key)
+    sid = mcp.ok("library_search", q="hana")["series"][0]["series_id"]
+    book = mcp.ok("series_get", series_id=sid)["books"][0]["book_id"]
+    added = mcp.ok("bookmarks", action="add", book_id=book, page=1, note="the bell")
+    assert added["page"] == 1 and added["note"] == "the bell"  # pages from 1, as people count
+    assert any(b["book"] == book and b["page"] == 1 for b in mcp.ok("bookmarks", action="list"))
+    assert mcp.ok("bookmarks", action="remove", book_id=book, page=1) == "Done"
+    assert not any(b["book"] == book for b in mcp.ok("bookmarks", action="list", book_id=book))
+    assert mcp.call("bookmarks", action="add", book_id=book)["isError"]  # no page
+
+    r = mcp.rpc("tools/call", {"name": "collections", "arguments": {  # `name` is also ok()'s own argument
+        "action": "create", "kind": "collection", "name": "MCP picks", "ids": [sid]}})["result"]
+    assert not r.get("isError"), r
+    made = r.get("structuredContent") or json.loads(r["content"][0]["text"])
+    try:
+        assert any(c["id"] == made["id"] for c in mcp.ok("collections", action="list", kind="collection"))
+        got = mcp.ok("collections", action="get", id=made["id"])
+        assert [s["series_id"] for s in got["series"]] == [sid] and got["series"][0]["title"]
+        assert mcp.ok("collections", action="remove", id=made["id"], ids=[sid])["removed"] == 1
+    finally:
+        mcp.ok("collections", action="delete", id=made["id"])
+
+
+@needs_api_63
+def test_feeds_stats_and_releases_tools(client, key):
+    mcp = Mcp(client, key)
+    feed = mcp.ok("new_books", time_zone="Europe/Sofia")
+    assert "days" in feed and "unseen" in feed
+    stats = mcp.ok("reading_stats")
+    assert "top" in stats
+    rel = mcp.ok("releases", days=7)
+    assert rel["coming"] == [] and "today" in rel
+    assert mcp.ok("want_to_read", action="list")["items"] == []
+    assert mcp.call("want_to_read", action="add")["isError"]
+    # a plugin switched off: its tool says so
+    client.put("/api/plugins/release-calendar", json={"enabled": False})
+    try:
+        off = mcp.call("releases")
+        assert off["isError"] and "404" in off["content"][0]["text"]
+    finally:
+        client.put("/api/plugins/release-calendar", json={"enabled": True})
+
+
 def test_keys_hash_only():
     with SessionLocal() as db:
         row, token = keys.create(db, 1, "x")
