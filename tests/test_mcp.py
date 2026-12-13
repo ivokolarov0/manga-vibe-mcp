@@ -484,6 +484,20 @@ def test_bookmarks_and_collections_tools(client, key):
     assert mcp.ok("bookmarks", action="remove", book_id=book, page=1) == "Done"
     assert not any(b["book"] == book for b in mcp.ok("bookmarks", action="list", book_id=book))
     assert mcp.call("bookmarks", action="add", book_id=book)["isError"]  # no page
+    assert mcp.call("bookmarks", action="add", book_id=book, page=0)["isError"]  # pages count from 1
+    gone = mcp.call("bookmarks", action="remove", book_id=book, page=1)  # nothing there any more
+    assert gone["isError"] and "No bookmark" in gone["content"][0]["text"]
+
+    # a reading list: a book not started has no page
+    r = mcp.rpc("tools/call", {"name": "collections", "arguments": {
+        "action": "create", "kind": "list", "name": "MCP queue", "ids": [book]}})["result"]
+    queue = r.get("structuredContent") or json.loads(r["content"][0]["text"])
+    try:
+        client.put(f"/api/books/{book}/progress", json={"page": 0, "completed": False})
+        books = mcp.ok("collections", action="get", id=queue["id"])["books"]
+        assert books[0]["id"] == book and books[0]["page"] is None
+    finally:
+        mcp.ok("collections", action="delete", id=queue["id"])
 
     r = mcp.rpc("tools/call", {"name": "collections", "arguments": {  # `name` is also ok()'s own argument
         "action": "create", "kind": "collection", "name": "MCP picks", "ids": [sid]}})["result"]

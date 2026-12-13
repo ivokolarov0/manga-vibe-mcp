@@ -170,8 +170,8 @@ def _has_schema() -> bool:
 async def library() -> Library:
     """The library-query plugin's filters and sorts (GET /api/library/schema), or the built-in copies
     on a MangaVibe from before Plugin API 16."""
-    if not _has_schema():
-        return Library(dict(FILTERS), dict(SORTS))
+    if not _has_schema():  # the content rating filter came long after (MangaVibe #404)
+        return Library({k: v for k, v in FILTERS.items() if k != "rating"}, dict(SORTS))
     s = await call_api("GET", "/api/library/schema")
     choices = {f["params"][0]: (f["label"], dict(f.get("options") or []))
                for f in s["filters"] if f.get("kind") == "choice" and f.get("params")}
@@ -683,7 +683,8 @@ async def reader_close(args):
       {"on": {"type": "boolean"}, "speed": {"type": "integer", "minimum": 1, "maximum": 10}}, ["on"], screen=True)
 async def reader_auto_scroll(args):
     speed = args.get("speed")
-    return await on_screen(args, "reader", action="autoscroll", on=bool(args["on"]),
+    on = args["on"] is True or str(args["on"]).strip().lower() in ("true", "1", "yes", "on")  # "false" is off
+    return await on_screen(args, "reader", action="autoscroll", on=on,
                            speed=None if speed is None else max(1, min(int(speed), 10)))
 
 
@@ -709,18 +710,28 @@ async def bookmarks(args):
         elif args.get("series_id"):
             rows = await call_api("GET", f"/api/series/{int(args['series_id'])}/bookmarks")
         else:
-            rows = await call_api("GET", "/api/bookmarks")
+            rows = await call_api("GET", "/api/bookmarks", {"limit": BOOKMARKS_MAX})
+            if len(rows) >= BOOKMARKS_MAX:
+                return {"bookmarks": _pages_from_1(rows),
+                        "note": f"Only the newest {BOOKMARKS_MAX}: ask for a series' or a book's to see older ones"}
         return _pages_from_1(rows)
-    if not args.get("book_id") or not args.get("page"):
+    if not args.get("book_id") or args.get("page") is None:
         raise ToolError("Give book_id and page (from 1)")
-    path = f"/api/books/{int(args['book_id'])}/bookmarks/{max(int(args['page']) - 1, 0)}"
+    page = int(args["page"])
+    if page < 1:
+        raise ToolError("Pages count from 1")
+    path = f"/api/books/{int(args['book_id'])}/bookmarks/{page - 1}"
     if action == "add":
         out = await call_api("PUT", path, body={"note": args.get("note")} if args.get("note") else None)
         hub.tell(users.current_id(), {"type": "refresh"})
         return _pages_from_1(out)
-    await call_api("DELETE", path)
+    if not (await call_api("DELETE", path)).get("deleted"):
+        raise ToolError("No bookmark on that page")
     hub.tell(users.current_id(), {"type": "refresh"})
     return "Done"
+
+
+BOOKMARKS_MAX = 1000
 
 
 def _pages_from_1(x):
@@ -730,6 +741,22 @@ def _pages_from_1(x):
     if isinstance(x, dict):
         return {k: (v + 1 if k == "page" and isinstance(v, int) else _pages_from_1(v)) for k, v in x.items()}
     return x
+
+
+async def _collection_cards(collection_id, ids) -> list:
+    """Cards for a collection's series, in the collection's own order (`ids`): the library filtered to the
+    collection, page by page until every one is there."""
+    found, cursor = {}, 0
+    while cursor is not None and set(ids) - found.keys():
+        r = await call_api("GET", "/api/series", {"collection": collection_id, "cursor": cursor, "limit": 100})
+        found.update({s["id"]: card(s) for s in r["items"]})
+        cursor = r.get("next_cursor")
+    return [found[i] for i in ids if i in found]
+
+
+def _list_books(books) -> list:
+    """A reading list's books, pages from 1; page None for one not started."""
+    return [{**b, "page": b["page"] + 1 if b.get("page") and not b.get("completed") else None} for b in books]
 
 
 @tool("reading_stats", "The person's reading statistics: time read, pages, chapters and volumes today, this week, "
@@ -761,21 +788,24 @@ async def collections(args):
     if action == "create":
         if not args.get("kind") or not args.get("name"):
             raise ToolError("Give kind and name")
-        return await call_api("POST", base, body={"kind": args["kind"], "name": args["name"],
-                                                 "shared": bool(args.get("shared")), "ids": list(args.get("ids") or [])})
+        out = await call_api("POST", base, body={"kind": args["kind"], "name": args["name"],
+                                                "shared": bool(args.get("shared")), "ids": list(args.get("ids") or [])})
+        hub.tell(users.current_id(), {"type": "refresh"})
+        return out
     if not args.get("id"):
         raise ToolError("Give id (from action list)")
     path = f"{base}/{int(args['id'])}"
     if action == "get":
         out = await call_api("GET", path)
-        if out.get("kind") == "collection":  # its series as cards (the library filtered by it)
-            r = await call_api("GET", "/api/series", {"collection": int(args["id"]), "limit": 100})
-            out["series"] = [card(s) for s in r["items"]]
+        if out.get("kind") == "collection":  # its series as cards, in the collection's order
+            out["series"] = await _collection_cards(int(args["id"]), out.get("series") or [])
         else:
-            out["books"] = _pages_from_1(out.get("books") or [])
+            out["books"] = _list_books(out.get("books") or [])
         return out
     if action == "delete":
-        return await call_api("DELETE", path)
+        out = await call_api("DELETE", path)
+        hub.tell(users.current_id(), {"type": "refresh"})
+        return out
     if not args.get("ids"):
         raise ToolError("Give ids")
     out = await call_api("POST", f"{path}/items" if action == "add" else f"{path}/items/remove",
@@ -801,10 +831,13 @@ async def want_to_read(args):
     if action == "add":
         if not isinstance(args.get("entry"), dict):
             raise ToolError("Give entry: one result of search")
-        return await call_api("POST", f"{base}/items", body=args["entry"])
-    if not args.get("item_id"):
-        raise ToolError("Give item_id (from list)")
-    return await call_api("DELETE", f"{base}/items/{int(args['item_id'])}")
+        out = await call_api("POST", f"{base}/items", body=args["entry"])
+    else:
+        if not args.get("item_id"):
+            raise ToolError("Give item_id (from list)")
+        out = await call_api("DELETE", f"{base}/items/{int(args['item_id'])}")
+    hub.tell(users.current_id(), {"type": "refresh"})
+    return out
 
 
 @tool("new_books", "What turned up in the library lately (the last 90 days), by day: for the series the person "
@@ -832,7 +865,10 @@ async def releases(args):
     return {"today": r["today"],
             "coming": [{k: v for k, v in x.items() if k not in drop} for x in r["upcoming"]],
             "out_lately": [{k: v for k, v in x.items() if k not in drop} for x in r["recent"]],
-            **({"note": "No series is checked on MangaUpdates yet"} if not r["checked"] else {})}
+            **({"note": f"Not ready yet: {r.get('waiting', 0)} series still to be asked on MangaUpdates (the first "
+                        "dates come within the hour)" if r.get("waiting")
+                        else "No series is matched on MangaUpdates, where the dates come from"}
+               if not r["checked"] else {})}
 
 
 # ---------------------------------------------------------------- the plugins' tools

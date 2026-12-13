@@ -109,9 +109,9 @@ so they can't use it. Don't open MangaVibe to the internet for this.
 | `releases` | what's coming out (estimated next chapters) and what came out lately that you don't have |
 | `api_request` | anything else, through MangaVibe's own API, as you |
 
-`bookmarks`, `collections`, `want_to_read`, `reading_stats`, `new_books` and `releases` use MangaVibe's
-built-in plugins of the same names (MangaVibe with Plugin API 63 or newer); with one switched off, its
-tool says so.
+`collections`, `want_to_read`, `reading_stats`, `new_books` and `releases` use MangaVibe's built-in
+plugins (Collections, Want to read, Reading stats, New books, Release calendar); with one switched off,
+its tool says so. Bookmarks are part of the app. These need MangaVibe with Plugin API 63 or newer.
 
 **On a screen** where MangaVibe is open (a browser tab, the Android app) and logged in as you:
 
