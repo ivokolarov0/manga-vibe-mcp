@@ -313,6 +313,12 @@ MangaVibe.onStart(() => {
         return settled();
       }
       if (action === "leave") { r.leave(); return settled(); }
+      // vertical mode's auto-scroll (MangaVibe #399, Plugin API 55)
+      if (action === "autoscroll") {
+        if (typeof r.autoScroll !== "function") throw new Error("This MangaVibe has no auto-scroll: update it");
+        if (!r.autoScroll(a.on, a.speed ?? null) && a.on) throw new Error("Auto-scroll works in vertical mode, with a book open");
+        return readerNow(200);
+      }
       throw new Error(`Unknown reader action ${action}`);
     },
     async plugin({ plugin, name, params }) {

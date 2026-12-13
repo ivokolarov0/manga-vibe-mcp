@@ -101,7 +101,17 @@ so they can't use it. Don't open MangaVibe to the internet for this.
 | `series_get` | a series' details and its books in order, with how far each is read |
 | `series_update`, `mark_read` | reading status, favorite, reading mode; mark books read or unread |
 | `settings_get`, `settings_change` | the settings, what each can be, which you may change |
+| `bookmarks` | your bookmarks inside books: list, add (with a note), remove |
+| `collections` | collections and reading lists: list, show one, make one, add or remove series or books, delete |
+| `want_to_read` | your Want to read list: list, search AniList and MangaBaka, add, remove |
+| `reading_stats` | your reading statistics, or a year in review |
+| `new_books` | what turned up in the library lately, for the series you follow or all |
+| `releases` | what's coming out (estimated next chapters) and what came out lately that you don't have |
 | `api_request` | anything else, through MangaVibe's own API, as you |
+
+`collections`, `want_to_read`, `reading_stats`, `new_books` and `releases` use MangaVibe's built-in
+plugins (Collections, Want to read, Reading stats, New books, Release calendar); with one switched off,
+its tool says so. Bookmarks are part of the app. These need MangaVibe with Plugin API 63 or newer.
 
 **On a screen** where MangaVibe is open (a browser tab, the Android app) and logged in as you:
 
@@ -112,6 +122,7 @@ so they can't use it. Don't open MangaVibe to the internet for this.
 | `screen_press`, `screen_fill`, `screen_key`, `screen_scroll` | press a button by its ref, type into a field or pick an option, press a key (Escape, arrows), scroll |
 | `screen_navigate`, `screen_library` | go to a page (library, a series, Continue, Settings, reading a book); show the library with filters |
 | `reader_state`, `reader_turn`, `reader_go_to`, `reader_mode`, `reader_options`, `reader_plugin`, `reader_close` | the reader: where you are, turn pages, go to a page or the next book, pages or vertical, the reading options, plugins' buttons and overlays, leave |
+| `reader_auto_scroll` | vertical mode: scroll by itself (start, stop, speed 1-10) |
 
 `screen_describe` and `screen_press` reach **every** part of the app, including what plugins add, so
 anything you can do with a tap can be done by voice too. Plugins can also add tools of their own; they

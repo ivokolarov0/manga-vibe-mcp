@@ -143,6 +143,9 @@ FILTERS = {
                           "novel": "Novel"}),
     "have": ("Collection", {"complete": "Complete collection", "incomplete": "Incomplete collection",
                             "unknown": "Can't tell if complete"}),
+    # MangaVibe #404: the series' content rating (the owner's, else the metadata's)
+    "rating": ("Content rating", {"safe": "Safe", "suggestive": "Suggestive", "mature": "Mature",
+                                  "unrated": "Unrated"}),
 }
 SORTS = {"title": "Title", "added": "Recently added", "updated": "Recently updated", "read": "Recently read",
          "score": "Score", "year": "Year", "unread": "Unread count"}
@@ -167,8 +170,8 @@ def _has_schema() -> bool:
 async def library() -> Library:
     """The library-query plugin's filters and sorts (GET /api/library/schema), or the built-in copies
     on a MangaVibe from before Plugin API 16."""
-    if not _has_schema():
-        return Library(dict(FILTERS), dict(SORTS))
+    if not _has_schema():  # the content rating filter came long after (MangaVibe #404)
+        return Library({k: v for k, v in FILTERS.items() if k != "rating"}, dict(SORTS))
     s = await call_api("GET", "/api/library/schema")
     choices = {f["params"][0]: (f["label"], dict(f.get("options") or []))
                for f in s["filters"] if f.get("kind") == "choice" and f.get("params")}
@@ -424,6 +427,14 @@ SETTINGS = {
     "reader_brightness": ("Page brightness (%)", [100, 85, 70, 55, 40]),
     "reader_contrast": ("Page contrast (%)", [75, 100, 125, 150]),
     "reader_colors": ("Page colours", ["normal", "dark", "warm", "dark-warm"]),
+    "reader_crop": ("Crop plain white or black borders off the pages (MangaVibe #397)", ["off", "on"]),
+    "reader_wide": ("Wide pages (a double page, one page at a time): whole, split in two, or turned to fit",
+                    ["whole", "split", "turn"]),
+    "reader_split_order": ("Which half of a split double page comes first (auto: the series' page order)",
+                           ["right", "left", "auto"]),
+    "reader_scroll_speed": ("Vertical mode's auto-scroll speed, 1 (slow) to 10 (fast)", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+    "reader_scroll_touch": ("Auto-scroll after touching the page: goes on (resume) or stays paused",
+                            ["resume", "pause"]),
     "auto_match": ("Match new series automatically", [True, False]),
     "match_threshold": ("Auto-accept match score (0-100)", None),
     "include_adult": ("Include adult results from AniList", [True, False]),
@@ -665,6 +676,199 @@ async def reader_plugin(args):
 @tool("reader_close", "Leave the reader, back to where it was opened from.", screen=True)
 async def reader_close(args):
     return await on_screen(args, "reader", action="leave")
+
+
+@tool("reader_auto_scroll", "Vertical mode (webtoons): start or stop scrolling by itself, at a speed from 1 (slow) "
+      "to 10 (fast), kept as the person's auto-scroll speed. reader_state's auto_scroll says whether it runs.",
+      {"on": {"type": "boolean"}, "speed": {"type": "integer", "minimum": 1, "maximum": 10}}, ["on"], screen=True)
+async def reader_auto_scroll(args):
+    speed = args.get("speed")
+    on = args["on"] is True or str(args["on"]).strip().lower() in ("true", "1", "yes", "on")  # "false" is off
+    return await on_screen(args, "reader", action="autoscroll", on=on,
+                           speed=None if speed is None else max(1, min(int(speed), 10)))
+
+
+# ---------------------------------------------------------------- the person's own: bookmarks, stats, lists
+# (MangaVibe's built-in plugins; a tool says so when its plugin is switched off)
+
+def _tz(args):
+    return args.get("time_zone") or None
+
+
+@tool("bookmarks", "The person's bookmarks (pages marked inside books, with a note): list them (all, a series' "
+      "or a book's), add one or remove one.",
+      {"action": {"type": "string", "enum": ["list", "add", "remove"]},
+       "series_id": {"type": "integer", "description": "list: only this series'"},
+       "book_id": {"type": "integer", "description": "list: only this book's; add/remove: the book"},
+       "page": {"type": "integer", "description": "add/remove: the page, from 1"},
+       "note": {"type": "string", "description": "add: a note (optional)"}}, ["action"])
+async def bookmarks(args):
+    action = args["action"]
+    if action == "list":
+        if args.get("book_id"):
+            rows = await call_api("GET", f"/api/books/{int(args['book_id'])}/bookmarks")
+        elif args.get("series_id"):
+            rows = await call_api("GET", f"/api/series/{int(args['series_id'])}/bookmarks")
+        else:
+            rows = await call_api("GET", "/api/bookmarks", {"limit": BOOKMARKS_MAX})
+            if len(rows) >= BOOKMARKS_MAX:
+                return {"bookmarks": _pages_from_1(rows),
+                        "note": f"Only the newest {BOOKMARKS_MAX}: ask for a series' or a book's to see older ones"}
+        return _pages_from_1(rows)
+    if not args.get("book_id") or args.get("page") is None:
+        raise ToolError("Give book_id and page (from 1)")
+    page = int(args["page"])
+    if page < 1:
+        raise ToolError("Pages count from 1")
+    path = f"/api/books/{int(args['book_id'])}/bookmarks/{page - 1}"
+    if action == "add":
+        out = await call_api("PUT", path, body={"note": args.get("note")} if args.get("note") else None)
+        hub.tell(users.current_id(), {"type": "refresh"})
+        return _pages_from_1(out)
+    if not (await call_api("DELETE", path)).get("deleted"):
+        raise ToolError("No bookmark on that page")
+    hub.tell(users.current_id(), {"type": "refresh"})
+    return "Done"
+
+
+BOOKMARKS_MAX = 1000
+
+
+def _pages_from_1(x):
+    """The app counts pages from 0; people (and these tools) from 1."""
+    if isinstance(x, list):
+        return [_pages_from_1(v) for v in x]
+    if isinstance(x, dict):
+        return {k: (v + 1 if k == "page" and isinstance(v, int) else _pages_from_1(v)) for k, v in x.items()}
+    return x
+
+
+async def _collection_cards(collection_id, ids) -> list:
+    """Cards for a collection's series, in the collection's own order (`ids`): the library filtered to the
+    collection, page by page until every one is there."""
+    found, cursor = {}, 0
+    while cursor is not None and set(ids) - found.keys():
+        r = await call_api("GET", "/api/series", {"collection": collection_id, "cursor": cursor, "limit": 100})
+        found.update({s["id"]: card(s) for s in r["items"]})
+        cursor = r.get("next_cursor")
+    return [found[i] for i in ids if i in found]
+
+
+def _list_books(books) -> list:
+    """A reading list's books, pages from 1; page None for one not started."""
+    return [{**b, "page": b["page"] + 1 if b.get("page") and not b.get("completed") else None} for b in books]
+
+
+@tool("reading_stats", "The person's reading statistics: time read, pages, chapters and volumes today, this week, "
+      "month and year, streaks, the most read series, genres and authors; or one year in review.",
+      {"year": {"type": "integer", "description": "A year in review instead of the summary"},
+       "time_zone": {"type": "string", "description": "e.g. Europe/Sofia, for what counts as today"}},
+      read_only=True)
+async def reading_stats(args):
+    if args.get("year"):
+        return await call_api("GET", "/api/plugins/reading-stats/api/year", {"year": int(args["year"]), "tz": _tz(args)})
+    return await call_api("GET", "/api/plugins/reading-stats/api/summary", {"tz": _tz(args)})
+
+
+@tool("collections", "Collections (series grouped by hand, e.g. \"Monogatari\") and reading lists (books from any "
+      "series in the order to read them): list them, show one, make one, add or remove series (a collection) "
+      "or books (a reading list), delete one. To show one on the screen: screen_library with "
+      "more={\"collection\": id}.",
+      {"action": {"type": "string", "enum": ["list", "get", "create", "add", "remove", "delete"]},
+       "id": {"type": "integer", "description": "The collection or list (get, add, remove, delete)"},
+       "kind": {"type": "string", "enum": ["collection", "list"], "description": "list/create: which kind"},
+       "name": {"type": "string", "description": "create: its name"},
+       "shared": {"type": "boolean", "description": "create: everyone can see it"},
+       "ids": {"type": "array", "items": {"type": "integer"},
+               "description": "Series ids (a collection) or book ids (a reading list)"}}, ["action"])
+async def collections(args):
+    base, action = "/api/plugins/collections/api/lists", args["action"]
+    if action == "list":
+        return await call_api("GET", base, {"kind": args.get("kind")})
+    if action == "create":
+        if not args.get("kind") or not args.get("name"):
+            raise ToolError("Give kind and name")
+        out = await call_api("POST", base, body={"kind": args["kind"], "name": args["name"],
+                                                "shared": bool(args.get("shared")), "ids": list(args.get("ids") or [])})
+        hub.tell(users.current_id(), {"type": "refresh"})
+        return out
+    if not args.get("id"):
+        raise ToolError("Give id (from action list)")
+    path = f"{base}/{int(args['id'])}"
+    if action == "get":
+        out = await call_api("GET", path)
+        if out.get("kind") == "collection":  # its series as cards, in the collection's order
+            out["series"] = await _collection_cards(int(args["id"]), out.get("series") or [])
+        else:
+            out["books"] = _list_books(out.get("books") or [])
+        return out
+    if action == "delete":
+        out = await call_api("DELETE", path)
+        hub.tell(users.current_id(), {"type": "refresh"})
+        return out
+    if not args.get("ids"):
+        raise ToolError("Give ids")
+    out = await call_api("POST", f"{path}/items" if action == "add" else f"{path}/items/remove",
+                         body={"ids": [int(i) for i in args["ids"]]})
+    hub.tell(users.current_id(), {"type": "refresh"})
+    return out
+
+
+@tool("want_to_read", "The person's Want to read list: series they don't have yet. List it, search AniList and "
+      "MangaBaka for a series to add (then add one of the results as it is), or remove one.",
+      {"action": {"type": "string", "enum": ["list", "search", "add", "remove"]},
+       "query": {"type": "string", "description": "search: a title"},
+       "entry": {"type": "object", "description": "add: one result of search, as it came"},
+       "item_id": {"type": "integer", "description": "remove: the item's id (from list)"}}, ["action"])
+async def want_to_read(args):
+    base, action = "/api/plugins/want-to-read/api", args["action"]
+    if action == "list":
+        return await call_api("GET", f"{base}/items")
+    if action == "search":
+        if not args.get("query"):
+            raise ToolError("Give query")
+        return await call_api("GET", f"{base}/search", {"q": args["query"]})
+    if action == "add":
+        if not isinstance(args.get("entry"), dict):
+            raise ToolError("Give entry: one result of search")
+        out = await call_api("POST", f"{base}/items", body=args["entry"])
+    else:
+        if not args.get("item_id"):
+            raise ToolError("Give item_id (from list)")
+        out = await call_api("DELETE", f"{base}/items/{int(args['item_id'])}")
+    hub.tell(users.current_id(), {"type": "refresh"})
+    return out
+
+
+@tool("new_books", "What turned up in the library lately (the last 90 days), by day: for the series the person "
+      "follows, or all series. Also how many they haven't seen yet.",
+      {"all": {"type": "boolean", "description": "Every series, not only the ones followed"},
+       "time_zone": {"type": "string", "description": "e.g. Europe/Sofia, for the days"}}, read_only=True)
+async def new_books(args):
+    return await call_api("GET", "/api/plugins/new-books/api/feed",
+                          {"scope": "all" if args.get("all") else "mine", "tz": _tz(args)})
+
+
+@tool("releases", "What's coming out: the next chapters of the series the person follows (estimated from how often "
+      "they came out lately on MangaUpdates: always an estimate), and what came out lately, marking what the "
+      "library doesn't have yet. E.g. \"what's coming out this week?\": days=7.",
+      {"days": {"type": "integer", "description": "How far ahead (default 14)"},
+       "back": {"type": "integer", "description": "How far back for what came out (default 14)"},
+       "scope": {"type": "string", "enum": ["mine", "favorites", "all"],
+                 "description": "Series followed (default), favorites, or all"}}, read_only=True)
+async def releases(args):
+    days = max(1, min(int(args.get("days") or 14), 366))
+    back = max(0, min(int(args.get("back") if args.get("back") is not None else 14), 366))
+    r = await call_api("GET", "/api/plugins/release-calendar/api/releases",
+                       {"scope": args.get("scope") or "mine", "days": days, "back": back})
+    drop = ("poster",)
+    return {"today": r["today"],
+            "coming": [{k: v for k, v in x.items() if k not in drop} for x in r["upcoming"]],
+            "out_lately": [{k: v for k, v in x.items() if k not in drop} for x in r["recent"]],
+            **({"note": f"Not ready yet: {r.get('waiting', 0)} series still to be asked on MangaUpdates (the first "
+                        "dates come within the hour)" if r.get("waiting")
+                        else "No series is matched on MangaUpdates, where the dates come from"}
+               if not r["checked"] else {})}
 
 
 # ---------------------------------------------------------------- the plugins' tools
