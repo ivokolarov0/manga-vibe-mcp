@@ -12,7 +12,7 @@ import re
 import secrets
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse
 
 from starlette.concurrency import run_in_threadpool
@@ -41,7 +41,7 @@ def _hash(secret: str) -> str:
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def list_keys(db, user_id) -> list[dict]:
