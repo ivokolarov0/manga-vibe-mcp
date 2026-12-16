@@ -116,7 +116,7 @@ class Hub:
             s.waiter = (loop, fut)
         try:
             return await asyncio.wait_for(fut, POLL_SECONDS if timeout is None else timeout)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return []
         finally:
             with self.lock:
@@ -180,7 +180,7 @@ class Hub:
                 _resolve(*waiter, value=out)
         try:
             return s, await asyncio.wait_for(fut, ANSWER_SECONDS if timeout is None else timeout)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             raise ScreenTimeout(f"{s.name} didn't answer. Is the app still open there?") from None
         finally:
             with self.lock:
