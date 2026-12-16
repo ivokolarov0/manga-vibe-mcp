@@ -31,8 +31,14 @@ You act as the person whose key this is, with their rights.
 
 def _version():
     try:
+        from app.plugins.sdk import app_version
+    except ImportError:  # MangaVibe before Plugin API 68
         from app import updater
-        return updater.current().get("version") or "dev"
+
+        def app_version():
+            return updater.current().get("version") or "dev"
+    try:
+        return app_version()
     except Exception:
         return "dev"
 

@@ -20,9 +20,18 @@ from fastapi import HTTPException
 from starlette.concurrency import run_in_threadpool
 
 from app import users
-from app.api.common import READING_STATUSES
-from app.api.system import DEFAULT_SETTINGS, PERSONAL_SETTINGS
 from app.plugins import Context, manager as plugins
+from app.plugins.sdk import SessionLocal
+
+try:
+    from app.plugins.sdk import DEFAULT_SETTINGS, PERSONAL_SETTINGS, READING_STATUSES, asgi_app
+except ImportError:  # MangaVibe before Plugin API 68
+    from app.api.common import READING_STATUSES
+    from app.api.system import DEFAULT_SETTINGS, PERSONAL_SETTINGS
+
+    def asgi_app():
+        from app.main import app
+        return app
 
 from .screens import NoScreen, ScreenTimeout, hub
 
@@ -72,7 +81,7 @@ def tool(name, description, params=None, required=(), screen=False, read_only=Fa
 async def call_api(method, path, params=None, body=None, raw=False):
     """A request to the app as the current user, through every middleware (the plugins' guards
     too). Returns the JSON answer; raises ToolError with the app's message on an error."""
-    from app.main import app
+    app = asgi_app()
     user = users.current()
     query = urlencode([(k, v) for k, v in (params.items() if isinstance(params, dict) else params or [])
                        for v in (v if isinstance(v, (list, tuple)) else [v]) if v is not None])
@@ -906,7 +915,6 @@ def _server_runner(plugin_id, name):
             raise ToolError("That plugin is switched off")
 
         def work():
-            from app.db import SessionLocal
             with SessionLocal() as db:
                 result = p.run_mcp_tool(Context(p, db), name, args)
                 db.commit()

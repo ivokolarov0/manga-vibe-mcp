@@ -19,7 +19,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
 from app import users
-from app.db import SessionLocal, get_setting, set_setting
+from app.plugins.sdk import SessionLocal, get_setting, set_setting
 
 KEY = "mcp_keys"
 MAX_KEYS = 20
