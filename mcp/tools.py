@@ -14,11 +14,14 @@ MangaVibe.screenCommand() in their script (Plugin API 13). Their names are `<plu
 
 import json
 import re
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import urlencode
 
 from fastapi import HTTPException
 from starlette.concurrency import run_in_threadpool
+from starlette.types import Message
 
 from app import users
 from app.plugins import Context, manager as plugins
@@ -30,7 +33,7 @@ except ImportError:  # MangaVibe before Plugin API 68
     from app.api.common import READING_STATUSES
     from app.api.system import DEFAULT_SETTINGS, PERSONAL_SETTINGS
 
-    def asgi_app():
+    def asgi_app() -> Callable[..., Awaitable[None]]:
         from app.main import app
 
         return app
@@ -41,6 +44,9 @@ from .screens import NoScreen, ScreenTimeout, hub
 
 class ToolError(Exception):
     """What went wrong, for the assistant (the call's result is an error, not a crash)."""
+
+
+Runner = Callable[[dict], Awaitable[Any]]  # a tool's function: its arguments -> its answer
 
 
 @dataclass
@@ -55,7 +61,7 @@ class Tool:
     plugin: str = ""  # a plugin's tool: its id
     read_only: bool = False  # changes nothing (a hint for the assistant)
 
-    def schema(self):
+    def schema(self) -> dict:
         props = dict(self.params)
         if self.screen:
             props["screen"] = {"type": "string", "description": SCREEN_PARAM}
@@ -79,8 +85,15 @@ SCREEN_PARAM = (
 BUILTIN: dict[str, Tool] = {}
 
 
-def tool(name, description, params=None, required=(), screen=False, read_only=False):
-    def add(fn):
+def tool(
+    name: str,
+    description: str,
+    params: dict | None = None,
+    required: Sequence[str] = (),
+    screen: bool = False,
+    read_only: bool = False,
+) -> Callable[[Runner], Runner]:
+    def add(fn: Runner) -> Runner:
         BUILTIN[name] = Tool(name, description, params or {}, list(required), fn, screen, read_only=read_only)
         return fn
 
@@ -90,7 +103,13 @@ def tool(name, description, params=None, required=(), screen=False, read_only=Fa
 # ---------------------------------------------------------------- calling the app's own API
 
 
-async def call_api(method, path, params=None, body=None, raw=False):
+async def call_api(
+    method: str,
+    path: str,
+    params: dict | Sequence[tuple[str, Any]] | None = None,
+    body: object = None,
+    raw: bool = False,
+) -> Any:
     """A request to the app as the current user, through every middleware (the plugins' guards
     too). Returns the JSON answer; raises ToolError with the app's message on an error."""
     app = asgi_app()
@@ -126,16 +145,16 @@ async def call_api(method, path, params=None, body=None, raw=False):
     }
     sent = False
 
-    async def receive():
+    async def receive() -> Message:
         nonlocal sent
         if not sent:
             sent = True
             return {"type": "http.request", "body": data, "more_body": False}
         return {"type": "http.disconnect"}
 
-    out = {"status": 500, "headers": {}, "body": b""}
+    out: dict[str, Any] = {"status": 500, "headers": {}, "body": b""}
 
-    async def send(message):
+    async def send(message: Message) -> None:
         if message["type"] == "http.response.start":
             out["status"] = message["status"]
             out["headers"] = {k.decode().lower(): v.decode() for k, v in message.get("headers", [])}
@@ -163,7 +182,7 @@ async def call_api(method, path, params=None, body=None, raw=False):
     return json.loads(out["body"] or b"null")
 
 
-def me():
+def me() -> dict:
     u = users.current()
     return {"id": u.id, "name": u.name, "admin": u.can_manage}
 
@@ -259,7 +278,7 @@ async def library() -> Library:
     return Library(choices, {x["key"]: x["label"] for x in s["sorts"]}, other, s.get("plugin") or "")
 
 
-def _list(desc, values=None):
+def _list(desc: str, values: Iterable[str] | None = None) -> dict:
     items = {"type": "string", **({"enum": list(values)} if values else {})}
     return {"type": "array", "items": items, "description": desc}
 
@@ -298,10 +317,10 @@ FILTER_PARAMS = {
 }
 
 
-def filter_query(args, lib: Library) -> list[tuple[str, str]]:
+def filter_query(args: dict, lib: Library) -> list[tuple[str, str]]:
     """The tool's filter arguments as the library page's query (the same one its address has). Values
     and sorts are checked against what the library has now (lib)."""
-    out = []
+    out: list[tuple[str, str]] = []
     if args.get("q"):
         out.append(("q", str(args["q"])))
     for k in ("genre", "exclude"):
@@ -344,13 +363,13 @@ def filter_query(args, lib: Library) -> list[tuple[str, str]]:
     return out
 
 
-def _as_list(v):
+def _as_list(v: object) -> list:
     if v is None or v == "":
         return []
     return list(v) if isinstance(v, (list, tuple)) else [v]
 
 
-def card(s):
+def card(s: dict) -> dict:
     return {
         "series_id": s["id"],
         "title": s["title"],
@@ -369,7 +388,7 @@ def card(s):
     "letters and length. Use the values with library_search or screen_library.",
     read_only=True,
 )
-async def library_filters(args):
+async def library_filters(args: dict) -> Any:
     lib = await library()
     tags = await call_api("GET", "/api/tags")
     out = {
@@ -406,7 +425,7 @@ async def library_filters(args):
     },
     read_only=True,
 )
-async def library_search(args):
+async def library_search(args: dict) -> Any:
     q = filter_query(args, await library()) + [
         ("cursor", int(args.get("offset") or 0)),
         ("limit", max(1, min(int(args.get("limit") or 30), 100))),
@@ -420,7 +439,7 @@ async def library_search(args):
     "What the person is in the middle of, the last read first: the series and the book and page to go on with.",
     read_only=True,
 )
-async def continue_reading(args):
+async def continue_reading(args: dict) -> Any:
     r = await call_api("GET", "/api/continue-reading")
     return [
         {
@@ -450,7 +469,7 @@ async def continue_reading(args):
     ["series_id"],
     read_only=True,
 )
-async def series_get(args):
+async def series_get(args: dict) -> Any:
     sid = int(args["series_id"])
     s = await call_api("GET", f"/api/series/{sid}")
     books = await call_api("GET", f"/api/series/{sid}/books")
@@ -502,7 +521,7 @@ async def series_get(args):
     },
     ["series_id"],
 )
-async def series_update(args):
+async def series_update(args: dict) -> Any:
     body = {}
     if args.get("reading_status") == "auto":
         body["clear_reading_status"] = True
@@ -529,7 +548,7 @@ async def series_update(args):
         "read": {"type": "boolean", "description": "true: read (default), false: unread"},
     },
 )
-async def mark_read(args):
+async def mark_read(args: dict) -> Any:
     read = str(args.get("read", True)).strip().lower() not in ("false", "0", "no", "off")
     if args.get("book_id"):
         book = await call_api("GET", f"/api/books/{int(args['book_id'])}")
@@ -635,7 +654,7 @@ SETTINGS = {
     "Plugins' own settings are under api_request /api/plugins (admins).",
     read_only=True,
 )
-async def settings_get(args):
+async def settings_get(args: dict) -> Any:
     s = await call_api("GET", "/api/settings")
     admin = users.current().can_manage
     return {
@@ -660,7 +679,7 @@ async def settings_get(args):
     {"values": {"type": "object", "description": "setting name -> new value"}},
     ["values"],
 )
-async def settings_change(args):
+async def settings_change(args: dict) -> Any:
     values = args.get("values") or {}
     if not isinstance(values, dict):
         raise ToolError("values must be an object: setting name -> new value")
@@ -709,7 +728,7 @@ API_PATH = re.compile(r"^/api/[A-Za-z0-9_\-./%~]*$")
     },
     ["method", "path"],
 )
-async def api_request(args):
+async def api_request(args: dict) -> Any:
     path = str(args.get("path") or "")
     if not API_PATH.match(path) or ".." in path:
         raise ToolError("path must be an /api/... path")
@@ -719,7 +738,7 @@ async def api_request(args):
 # ---------------------------------------------------------------- the screens
 
 
-async def on_screen(args, command_type, **command_args):
+async def on_screen(args: dict, command_type: str, **command_args: object) -> Any:
     """Send one command to a screen; its answer, with which screen did it."""
     try:
         screen, answer = await hub.send(
@@ -738,7 +757,7 @@ async def on_screen(args, command_type, **command_args):
     "tools use by default (the one used last), and what each shows.",
     read_only=True,
 )
-async def screens_list(args):
+async def screens_list(args: dict) -> Any:
     live = hub.live(users.current_id())
     return {
         "you": me(),
@@ -764,7 +783,7 @@ async def screens_list(args):
     screen=True,
     read_only=True,
 )
-async def screen_describe(args):
+async def screen_describe(args: dict) -> Any:
     return await on_screen(args, "describe", all=bool(args.get("all")))
 
 
@@ -776,7 +795,7 @@ async def screen_describe(args):
     ["ref"],
     screen=True,
 )
-async def screen_press(args):
+async def screen_press(args: dict) -> Any:
     return await on_screen(args, "press", ref=int(args["ref"]))
 
 
@@ -792,7 +811,7 @@ async def screen_press(args):
     ["ref", "value"],
     screen=True,
 )
-async def screen_fill(args):
+async def screen_fill(args: dict) -> Any:
     return await on_screen(args, "fill", ref=int(args["ref"]), value=args["value"], submit=bool(args.get("submit")))
 
 
@@ -804,7 +823,7 @@ async def screen_fill(args):
     ["key"],
     screen=True,
 )
-async def screen_key(args):
+async def screen_key(args: dict) -> Any:
     return await on_screen(args, "key", key=str(args["key"]))
 
 
@@ -815,7 +834,7 @@ async def screen_key(args):
     ["direction"],
     screen=True,
 )
-async def screen_scroll(args):
+async def screen_scroll(args: dict) -> Any:
     return await on_screen(args, "scroll", direction=args["direction"])
 
 
@@ -837,7 +856,7 @@ VIEWS = ["library", "continue", "series", "read", "settings", "back"]
     ["to"],
     screen=True,
 )
-async def screen_navigate(args):
+async def screen_navigate(args: dict) -> Any:
     to = args.get("to")
     if to == "back":
         return await on_screen(args, "back")
@@ -875,7 +894,7 @@ async def screen_navigate(args):
     FILTER_PARAMS,
     screen=True,
 )
-async def screen_library(args):
+async def screen_library(args: dict) -> Any:
     query = urlencode(filter_query(args, await library()))
     return await on_screen(args, "go", address="#/" + (f"?{query}" if query else ""))
 
@@ -888,7 +907,7 @@ async def screen_library(args):
     screen=True,
     read_only=True,
 )
-async def reader_state(args):
+async def reader_state(args: dict) -> Any:
     return await on_screen(args, "reader", action="state")
 
 
@@ -903,7 +922,7 @@ async def reader_state(args):
     ["direction"],
     screen=True,
 )
-async def reader_turn(args):
+async def reader_turn(args: dict) -> Any:
     return await on_screen(
         args,
         "reader",
@@ -920,7 +939,7 @@ async def reader_turn(args):
     {"page": {"type": "integer"}, "book": {"type": "string", "description": "next, previous or a book id"}},
     screen=True,
 )
-async def reader_go_to(args):
+async def reader_go_to(args: dict) -> Any:
     page = args.get("page")
     if args.get("book"):
         return await on_screen(
@@ -939,7 +958,7 @@ async def reader_go_to(args):
     ["mode"],
     screen=True,
 )
-async def reader_mode(args):
+async def reader_mode(args: dict) -> Any:
     return await on_screen(args, "reader", action="mode", mode=args["mode"])
 
 
@@ -951,7 +970,7 @@ async def reader_mode(args):
     ["open"],
     screen=True,
 )
-async def reader_options(args):
+async def reader_options(args: dict) -> Any:
     return await on_screen(args, "reader", action="options", open=bool(args["open"]))
 
 
@@ -967,7 +986,7 @@ async def reader_options(args):
     ["plugin"],
     screen=True,
 )
-async def reader_plugin(args):
+async def reader_plugin(args: dict) -> Any:
     if args.get("button"):
         return await on_screen(args, "reader", action="press", plugin=args["plugin"], key=args["button"])
     if args.get("overlay") is None:
@@ -976,7 +995,7 @@ async def reader_plugin(args):
 
 
 @tool("reader_close", "Leave the reader, back to where it was opened from.", screen=True)
-async def reader_close(args):
+async def reader_close(args: dict) -> Any:
     return await on_screen(args, "reader", action="leave")
 
 
@@ -988,7 +1007,7 @@ async def reader_close(args):
     ["on"],
     screen=True,
 )
-async def reader_auto_scroll(args):
+async def reader_auto_scroll(args: dict) -> Any:
     speed = args.get("speed")
     on = args["on"] is True or str(args["on"]).strip().lower() in ("true", "1", "yes", "on")  # "false" is off
     return await on_screen(
@@ -1000,7 +1019,7 @@ async def reader_auto_scroll(args):
 # (MangaVibe's built-in plugins; a tool says so when its plugin is switched off)
 
 
-def _tz(args):
+def _tz(args: dict) -> str | None:
     return args.get("time_zone") or None
 
 
@@ -1017,7 +1036,7 @@ def _tz(args):
     },
     ["action"],
 )
-async def bookmarks(args):
+async def bookmarks(args: dict) -> Any:
     action = args["action"]
     if action == "list":
         if args.get("book_id"):
@@ -1051,7 +1070,7 @@ async def bookmarks(args):
 BOOKMARKS_MAX = 1000
 
 
-def _pages_from_1(x):
+def _pages_from_1(x: Any) -> Any:
     """The app counts pages from 0; people (and these tools) from 1."""
     if isinstance(x, list):
         return [_pages_from_1(v) for v in x]
@@ -1060,10 +1079,11 @@ def _pages_from_1(x):
     return x
 
 
-async def _collection_cards(collection_id, ids) -> list:
+async def _collection_cards(collection_id: int, ids: list[int]) -> list:
     """Cards for a collection's series, in the collection's own order (`ids`): the library filtered to the
     collection, page by page until every one is there."""
-    found, cursor = {}, 0
+    found: dict[int, dict] = {}
+    cursor: int | None = 0
     while cursor is not None and set(ids) - found.keys():
         r = await call_api("GET", "/api/series", {"collection": collection_id, "cursor": cursor, "limit": 100})
         found.update({s["id"]: card(s) for s in r["items"]})
@@ -1071,7 +1091,7 @@ async def _collection_cards(collection_id, ids) -> list:
     return [found[i] for i in ids if i in found]
 
 
-def _list_books(books) -> list:
+def _list_books(books: list[dict]) -> list:
     """A reading list's books, pages from 1; page None for one not started."""
     return [{**b, "page": b["page"] + 1 if b.get("page") and not b.get("completed") else None} for b in books]
 
@@ -1086,7 +1106,7 @@ def _list_books(books) -> list:
     },
     read_only=True,
 )
-async def reading_stats(args):
+async def reading_stats(args: dict) -> Any:
     if args.get("year"):
         return await call_api(
             "GET", "/api/plugins/reading-stats/api/year", {"year": int(args["year"]), "tz": _tz(args)}
@@ -1114,7 +1134,7 @@ async def reading_stats(args):
     },
     ["action"],
 )
-async def collections(args):
+async def collections(args: dict) -> Any:
     base, action = "/api/plugins/collections/api/lists", args["action"]
     if action == "list":
         return await call_api("GET", base, {"kind": args.get("kind")})
@@ -1170,7 +1190,7 @@ async def collections(args):
     },
     ["action"],
 )
-async def want_to_read(args):
+async def want_to_read(args: dict) -> Any:
     base, action = "/api/plugins/want-to-read/api", args["action"]
     if action == "list":
         return await call_api("GET", f"{base}/items")
@@ -1200,7 +1220,7 @@ async def want_to_read(args):
     },
     read_only=True,
 )
-async def new_books(args):
+async def new_books(args: dict) -> Any:
     return await call_api(
         "GET", "/api/plugins/new-books/api/feed", {"scope": "all" if args.get("all") else "mine", "tz": _tz(args)}
     )
@@ -1222,9 +1242,9 @@ async def new_books(args):
     },
     read_only=True,
 )
-async def releases(args):
+async def releases(args: dict) -> Any:
     days = max(1, min(int(args.get("days") or 14), 366))
-    back = max(0, min(int(args.get("back") if args.get("back") is not None else 14), 366))
+    back = max(0, min(int(args["back"]) if args.get("back") is not None else 14, 366))
     r = await call_api(
         "GET",
         "/api/plugins/release-calendar/api/releases",
@@ -1251,12 +1271,12 @@ async def releases(args):
 # ---------------------------------------------------------------- the plugins' tools
 
 
-def tool_name(plugin_id, name) -> str:
+def tool_name(plugin_id: str, name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_]", "_", f"{plugin_id}__{name}")[:64]
 
 
-def _plugin_tools(user) -> dict[str, Tool]:
-    out = {}
+def _plugin_tools(user: users.User) -> dict[str, Tool]:
+    out: dict[str, Tool] = {}
     for p in plugins.enabled():
         for t in p.mcp_tools or []:
             if t.admin and not user.can_manage:
@@ -1290,13 +1310,13 @@ def _plugin_tools(user) -> dict[str, Tool]:
     return out
 
 
-def _server_runner(plugin_id, name):
-    async def run(args):
+def _server_runner(plugin_id: str, name: str) -> Runner:
+    async def run(args: dict) -> Any:
         p = plugins.get(plugin_id)
         if p is None:
             raise ToolError("That plugin is switched off")
 
-        def work():
+        def work() -> Any:
             with SessionLocal() as db:
                 result = p.run_mcp_tool(Context(p, db), name, args)
                 db.commit()
@@ -1312,8 +1332,8 @@ def _server_runner(plugin_id, name):
     return run
 
 
-def _screen_runner(plugin_id, name):
-    async def run(args):
+def _screen_runner(plugin_id: str, name: str) -> Runner:
+    async def run(args: dict) -> Any:
         rest = {k: v for k, v in args.items() if k != "screen"}
         return await on_screen(args, "plugin", plugin=plugin_id, name=name, params=rest)
 

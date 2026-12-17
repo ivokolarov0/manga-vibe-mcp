@@ -31,13 +31,13 @@ You act as the person whose key this is, with their rights.
 - Tools named <plugin>__<name> come from plugins."""
 
 
-def _version():
+def _version() -> str:
     try:
         from app.plugins.sdk import app_version
     except ImportError:  # MangaVibe before Plugin API 68
         from app import updater
 
-        def app_version():
+        def app_version() -> str:
             return updater.current().get("version") or "dev"
 
     try:
@@ -46,15 +46,15 @@ def _version():
         return "dev"
 
 
-def _error(id_, code, message):
+def _error(id_: object, code: int, message: str) -> dict:
     return {"jsonrpc": "2.0", "id": id_, "error": {"code": code, "message": message}}
 
 
-def _result(id_, result):
+def _result(id_: object, result: object) -> dict:
     return {"jsonrpc": "2.0", "id": id_, "result": result}
 
 
-def as_content(value) -> dict:
+def as_content(value: object) -> dict:
     """A tool's answer as MCP content: text as it is, anything else as JSON (and structured too)."""
     if isinstance(value, str):
         return {"content": [{"type": "text", "text": value}]}
@@ -65,7 +65,7 @@ def as_content(value) -> dict:
     return out
 
 
-async def call_tool(params):
+async def call_tool(params: dict) -> dict | None:
     name = params.get("name")
     args = params.get("arguments") or {}
     if not isinstance(args, dict):
@@ -89,7 +89,7 @@ async def call_tool(params):
         return {"content": [{"type": "text", "text": f"{type(e).__name__}: {e}"}], "isError": True}
 
 
-async def handle_one(msg):
+async def handle_one(msg: object) -> dict | None:
     """One JSON-RPC message -> its answer, or None for a notification (or an answer sent to us)."""
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
         return _error(msg.get("id") if isinstance(msg, dict) else None, -32600, "Not a JSON-RPC 2.0 message")
@@ -124,7 +124,7 @@ async def handle_one(msg):
     return _error(id_, -32601, f"Method {method!r} not found")
 
 
-async def handle(body):
+async def handle(body: object) -> dict | list[dict] | None:
     """A POSTed body (one message or a batch) -> what to answer, or None for 202 Accepted."""
     if isinstance(body, list):
         if not body:
