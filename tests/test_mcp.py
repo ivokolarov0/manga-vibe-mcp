@@ -1,6 +1,7 @@
 """Remote control (mcp/, installed in the data folder's plugins/ by conftest.py): MangaVibe's MCP server.
 Keys act as their person, data tools go through the app's own API, screen tools reach an open page that
 polls for commands, and plugins add tools of their own (Plugin API 13)."""
+
 import json
 import re
 import threading
@@ -55,8 +56,11 @@ class Mcp:
 
     def rpc(self, method, params=None, **headers):
         self.n += 1
-        r = self.c.post("/mcp", json={"jsonrpc": "2.0", "id": self.n, "method": method, "params": params or {}},
-                        headers={"Authorization": f"Bearer {self.key}", **headers})
+        r = self.c.post(
+            "/mcp",
+            json={"jsonrpc": "2.0", "id": self.n, "method": method, "params": params or {}},
+            headers={"Authorization": f"Bearer {self.key}", **headers},
+        )
         assert r.status_code == 200, r.text
         return r.json()
 
@@ -98,29 +102,44 @@ def test_keys(client, key):
     # the key also works as ?key= (clients that can't set a header), and stops working once deleted
     assert client.post(f"/mcp?key={key}", json={"jsonrpc": "2.0", "id": 1, "method": "ping"}).status_code == 200
     assert client.delete(f"{M}/keys/{listed[0]['id']}").status_code == 200
-    assert client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
-                       headers={"Authorization": f"Bearer {key}"}).status_code == 401
+    assert (
+        client.post(
+            "/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"}, headers={"Authorization": f"Bearer {key}"}
+        ).status_code
+        == 401
+    )
 
 
 def test_web_pages_from_other_sites_are_refused(client, key):
-    r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
-                    headers={"Authorization": f"Bearer {key}", "Origin": "http://evil.example"})
+    r = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
+        headers={"Authorization": f"Bearer {key}", "Origin": "http://evil.example"},
+    )
     assert r.status_code == 403
-    r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
-                    headers={"Authorization": f"Bearer {key}", "Origin": "http://testserver"})
+    r = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
+        headers={"Authorization": f"Bearer {key}", "Origin": "http://testserver"},
+    )
     assert r.status_code == 200
 
 
 def test_protocol(client, key):
     mcp = Mcp(client, key)
-    init = mcp.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                                  "clientInfo": {"name": "test", "version": "1"}})["result"]
+    init = mcp.rpc(
+        "initialize",
+        {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}},
+    )["result"]
     assert init["protocolVersion"] == "2025-06-18" and "tools" in init["capabilities"]
     assert init["serverInfo"]["name"] == "MangaVibe" and init["instructions"]
     assert mcp.rpc("initialize", {"protocolVersion": "1999-01-01"})["result"]["protocolVersion"] == "2025-11-25"
     # a notification gets 202 and nothing else
-    r = client.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"},
-                    headers={"Authorization": f"Bearer {key}"})
+    r = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+        headers={"Authorization": f"Bearer {key}"},
+    )
     assert r.status_code == 202 and not r.content
     assert mcp.rpc("nope")["error"]["code"] == -32601
     assert mcp.rpc("tools/call", {"name": "nope"})["error"]["code"] == -32602
@@ -128,17 +147,33 @@ def test_protocol(client, key):
     auth = {"Authorization": f"Bearer {key}"}
     r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": [1]}, headers=auth)
     assert r.status_code == 200 and r.json()["error"]["code"] == -32602
-    r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": ["x"]}},
-                    headers=auth)
+    r = client.post(
+        "/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": ["x"]}}, headers=auth
+    )
     assert r.status_code == 200 and r.json()["error"]["code"] == -32602
     r = client.post("/mcp", json=[], headers=auth)
     assert r.status_code == 200 and r.json()["error"]["code"] == -32600
     # no event stream from the server
     assert client.get("/mcp", headers={"Authorization": f"Bearer {key}"}).status_code == 405
     names = {t["name"] for t in mcp.rpc("tools/list")["result"]["tools"]}
-    assert {"library_filters", "library_search", "series_get", "continue_reading", "settings_get",
-            "settings_change", "screens_list", "screen_describe", "screen_press", "screen_navigate",
-            "screen_library", "reader_turn", "reader_go_to", "reader_mode", "reader_plugin", "api_request"} <= names
+    assert {
+        "library_filters",
+        "library_search",
+        "series_get",
+        "continue_reading",
+        "settings_get",
+        "settings_change",
+        "screens_list",
+        "screen_describe",
+        "screen_press",
+        "screen_navigate",
+        "screen_library",
+        "reader_turn",
+        "reader_go_to",
+        "reader_mode",
+        "reader_plugin",
+        "api_request",
+    } <= names
     for t in mcp.rpc("tools/list")["result"]["tools"]:
         assert re.fullmatch(r"[A-Za-z0-9_]{1,64}", t["name"]) and t["inputSchema"]["type"] == "object"
 
@@ -204,10 +239,20 @@ def test_screens(client, key):
     mcp = Mcp(client, key)
     nothing = mcp.call("screen_describe")
     assert nothing["isError"] and "isn't open" in nothing["content"][0]["text"]
-    page = {"screen": "tab1", "name": "Firefox on Windows", "visible": True, "input_ago": 1,
-            "where": {"view": "library", "address": "#/", "title": "MangaVibe"},
-            "commands": [{"plugin": "mcp", "name": "wave", "spec": {"description": "Wave at the person",
-                                                                     "params": {"hand": {"type": "string"}}}}]}
+    page = {
+        "screen": "tab1",
+        "name": "Firefox on Windows",
+        "visible": True,
+        "input_ago": 1,
+        "where": {"view": "library", "address": "#/", "title": "MangaVibe"},
+        "commands": [
+            {
+                "plugin": "mcp",
+                "name": "wave",
+                "spec": {"description": "Wave at the person", "params": {"hand": {"type": "string"}}},
+            }
+        ],
+    }
     got = []
 
     def browser():
@@ -216,8 +261,10 @@ def test_screens(client, key):
             r = client.post(f"{M}/screens/poll", json=page)
             for cmd in r.json()["commands"]:
                 got.append(cmd)
-                client.post(f"{M}/screens/result", json={"screen": "tab1", "id": cmd["id"], "ok": True,
-                                                         "result": {"done": cmd["type"]}})
+                client.post(
+                    f"{M}/screens/result",
+                    json={"screen": "tab1", "id": cmd["id"], "ok": True, "result": {"done": cmd["type"]}},
+                )
 
     old = screens.POLL_SECONDS
     screens.POLL_SECONDS = 2
@@ -251,8 +298,10 @@ def test_screen_errors_and_timeouts(client, key):
     def browser():
         r = client.post(f"{M}/screens/poll", json=page)
         for cmd in r.json()["commands"]:
-            client.post(f"{M}/screens/result", json={"screen": "tab2", "id": cmd["id"], "ok": False,
-                                                     "error": "No book is open on this screen"})
+            client.post(
+                f"{M}/screens/result",
+                json={"screen": "tab2", "id": cmd["id"], "ok": False, "error": "No book is open on this screen"},
+            )
 
     old = screens.POLL_SECONDS, screens.ANSWER_SECONDS
     screens.POLL_SECONDS, screens.ANSWER_SECONDS = 2, 1
@@ -275,8 +324,10 @@ def test_plugin_tools(client, key):
     class Tools(Plugin):
         id = "tool-test"
         name = "Tool test"
-        mcp_tools = [McpTool("echo", "Say it back", {"text": {"type": "string"}}, ["text"]),
-                     McpTool("secret", "Admins only", admin=True)]
+        mcp_tools = [
+            McpTool("echo", "Say it back", {"text": {"type": "string"}}, ["text"]),
+            McpTool("secret", "Admins only", admin=True),
+        ]
 
         def run_mcp_tool(self, ctx, name, args):
             if name == "echo":
@@ -314,6 +365,7 @@ def test_acts_as_its_person(client, mcp_on):
     """With accounts: a key runs as the account that made it, and stops when the account is deleted."""
     from app.main import app
     from app.plugins.builtin.accounts import core as accounts
+
     A = "/api/plugins/accounts/api"
     assert client.put("/api/plugins/accounts", json={"enabled": True}).status_code == 200
     other = TestClient(app)
@@ -340,14 +392,16 @@ def test_acts_as_its_person(client, mcp_on):
         # the account goes: its key with it
         assert client.delete(f"{A}/accounts/2").status_code == 200
         accounts.invalidate()
-        r = TestClient(app).post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
-                                 headers={"Authorization": f"Bearer {kid_key}"})
+        r = TestClient(app).post(
+            "/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"}, headers={"Authorization": f"Bearer {kid_key}"}
+        )
         assert r.status_code == 401
     finally:
         client.cookies.clear()
         manager.set_enabled("accounts", False)
         from app.db import set_setting
         from app.models import Progress, SeriesState
+
         with SessionLocal() as db:
             set_setting(db, "plugins_disabled", sorted(manager.disabled))
             db.query(Setting).filter(Setting.key == accounts.KEY).delete()
@@ -363,33 +417,38 @@ def test_tool_lists_match_the_page():
     (used on a MangaVibe from before Plugin API 16) are the built-in ones: new ones need adding there."""
     if tools._has_schema():  # the built-in library-query plugin has them
         from app.plugins.builtin.library_query import SCHEMA
+
         choices = {f["key"]: [v for v, _ in f["options"]] for f in SCHEMA["filters"] if f["kind"] == "choice"}
         assert choices == {k: list(values) for k, (_, values) in tools.FILTERS.items()}
         assert [s["key"] for s in SCHEMA["sorts"]] == list(tools.SORTS)
     else:  # before: the page's lists in app.js
         js = APP_JS.read_text(encoding="utf-8")
-        groups = js[js.index("const FILTER_GROUPS"):js.index("const LIST_KEYS")]
+        groups = js[js.index("const FILTER_GROUPS") : js.index("const LIST_KEYS")]
         for key, (_, values) in tools.FILTERS.items():
             assert f'["{key}",' in groups, key
             for v in values:
                 assert re.search(rf"\b{re.escape(v)}:", groups), (key, v)
         assert len(re.findall(r'\["(\w+)", "', groups)) == len(tools.FILTERS)
-        sorts = js[js.index("const SORTS"):js.index("const FILTER_GROUPS")]
+        sorts = js[js.index("const SORTS") : js.index("const FILTER_GROUPS")]
         assert set(re.findall(r'\["(\w+)", "', sorts)) == set(tools.SORTS)
     from app.api.system import DEFAULT_SETTINGS
+
     assert set(tools.SETTINGS) == set(DEFAULT_SETTINGS)
 
 
 EXAMPLE = APP / "examples" / "plugins" / "description_filter.py"
 
 
-@pytest.mark.skipif(getattr(__import__("app.plugins").plugins, "API_VERSION", 0) < 16 or not EXAMPLE.exists(),
-                    reason="needs MangaVibe with Plugin API 16 (the library-query job)")
+@pytest.mark.skipif(
+    getattr(__import__("app.plugins").plugins, "API_VERSION", 0) < 16 or not EXAMPLE.exists(),
+    reason="needs MangaVibe with Plugin API 16 (the library-query job)",
+)
 def test_tools_follow_a_plugin_that_replaces_the_library_filters(client, key):
     """With another plugin doing the library's filters and sorting, library_filters lists its filters and
     library_search takes them (MangaVibe's examples/plugins/description_filter.py adds Description)."""
     import shutil
     from conftest import TMP
+
     dest = TMP / "data" / "plugins" / EXAMPLE.name
     shutil.copy(EXAMPLE, dest)
     client.post("/api/plugins/reload")
@@ -450,8 +509,10 @@ def test_reload_frees_the_old_hub():
         loop.close()
 
 
-needs_api_63 = pytest.mark.skipif(getattr(__import__("app.plugins").plugins, "API_VERSION", 0) < 63,
-                                  reason="needs MangaVibe with Plugin API 63 (the features of #392-#406)")
+needs_api_63 = pytest.mark.skipif(
+    getattr(__import__("app.plugins").plugins, "API_VERSION", 0) < 63,
+    reason="needs MangaVibe with Plugin API 63 (the features of #392-#406)",
+)
 
 
 @needs_api_63
@@ -461,14 +522,30 @@ def test_the_newer_settings_and_filters(client, key):
     s = mcp.ok("settings_get")["settings"]
     assert s["reader_split_order"]["values"] == ["right", "left", "auto"] and s["reader_wide"]["yours"] is True
     try:
-        mcp.ok("settings_change", values={"reader_wide": "split", "reader_split_order": "left", "reader_scroll_speed": "7",
-                                          "reader_crop": "on", "reader_scroll_touch": "pause"})
+        mcp.ok(
+            "settings_change",
+            values={
+                "reader_wide": "split",
+                "reader_split_order": "left",
+                "reader_scroll_speed": "7",
+                "reader_crop": "on",
+                "reader_scroll_touch": "pause",
+            },
+        )
         got = client.get("/api/settings").json()
         assert (got["reader_wide"], got["reader_split_order"], got["reader_scroll_speed"]) == ("split", "left", 7)
         assert mcp.call("settings_change", values={"reader_split_order": "middle"})["isError"]
     finally:
-        client.put("/api/settings", json={"reader_wide": "whole", "reader_split_order": "right", "reader_scroll_speed": 5,
-                                          "reader_crop": "off", "reader_scroll_touch": "resume"})
+        client.put(
+            "/api/settings",
+            json={
+                "reader_wide": "whole",
+                "reader_split_order": "right",
+                "reader_scroll_speed": 5,
+                "reader_crop": "off",
+                "reader_scroll_touch": "resume",
+            },
+        )
     assert mcp.ok("library_filters")["filters"]["rating"]["values"]["mature"] == "Mature"
     assert mcp.ok("library_search", rating=["unrated"])["total"] >= 1
 
@@ -489,8 +566,10 @@ def test_bookmarks_and_collections_tools(client, key):
     assert gone["isError"] and "No bookmark" in gone["content"][0]["text"]
 
     # a reading list: a book not started has no page
-    r = mcp.rpc("tools/call", {"name": "collections", "arguments": {
-        "action": "create", "kind": "list", "name": "MCP queue", "ids": [book]}})["result"]
+    r = mcp.rpc(
+        "tools/call",
+        {"name": "collections", "arguments": {"action": "create", "kind": "list", "name": "MCP queue", "ids": [book]}},
+    )["result"]
     queue = r.get("structuredContent") or json.loads(r["content"][0]["text"])
     try:
         client.put(f"/api/books/{book}/progress", json={"page": 0, "completed": False})
@@ -499,8 +578,18 @@ def test_bookmarks_and_collections_tools(client, key):
     finally:
         mcp.ok("collections", action="delete", id=queue["id"])
 
-    r = mcp.rpc("tools/call", {"name": "collections", "arguments": {  # `name` is also ok()'s own argument
-        "action": "create", "kind": "collection", "name": "MCP picks", "ids": [sid]}})["result"]
+    r = mcp.rpc(
+        "tools/call",
+        {
+            "name": "collections",
+            "arguments": {  # `name` is also ok()'s own argument
+                "action": "create",
+                "kind": "collection",
+                "name": "MCP picks",
+                "ids": [sid],
+            },
+        },
+    )["result"]
     assert not r.get("isError"), r
     made = r.get("structuredContent") or json.loads(r["content"][0]["text"])
     try:

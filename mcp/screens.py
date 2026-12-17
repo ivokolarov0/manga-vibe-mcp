@@ -12,6 +12,7 @@ away simply stops asking. Kept in memory: MangaVibe runs as one process.
 The waits are futures of whichever event loop asked; they're resolved with call_soon_threadsafe, so a
 command can come from another thread or loop (tests use several).
 """
+
 import asyncio
 import itertools
 import sys
@@ -20,10 +21,10 @@ import time
 import types
 from dataclasses import dataclass, field
 
-POLL_SECONDS = 25      # how long a page's ask waits before it asks again
-LIVE_SECONDS = 45      # a page that hasn't asked for this long is gone
-FORGET_SECONDS = 600   # ...and is forgotten after this
-ANSWER_SECONDS = 20    # how long a tool waits for the page to answer
+POLL_SECONDS = 25  # how long a page's ask waits before it asks again
+LIVE_SECONDS = 45  # a page that hasn't asked for this long is gone
+FORGET_SECONDS = 600  # ...and is forgotten after this
+ANSWER_SECONDS = 20  # how long a tool waits for the page to answer
 
 
 class NoScreen(Exception):
@@ -41,23 +42,30 @@ class Screen:
     name: str = ""
     visible: bool = True
     focused: bool = False
-    input_at: float = 0.0          # when the person last touched it (time.time())
-    seen_at: float = 0.0           # its last ask (time.monotonic())
+    input_at: float = 0.0  # when the person last touched it (time.time())
+    seen_at: float = 0.0  # its last ask (time.monotonic())
     where: dict = field(default_factory=dict)  # view, address, title (what is on it, roughly)
     commands: list = field(default_factory=list)  # the plugins' screen commands it offers
-    queue: list = field(default_factory=list)     # commands not handed over yet
-    waiter: tuple | None = None    # (loop, future) of the ask that is waiting
+    queue: list = field(default_factory=list)  # commands not handed over yet
+    waiter: tuple | None = None  # (loop, future) of the ask that is waiting
 
     def public(self, chosen=False):
-        return {"screen": self.id, "name": self.name, "visible": self.visible, "focused": self.focused,
-                "last_touched_seconds_ago": round(time.time() - self.input_at) if self.input_at else None,
-                **({"default": True} if chosen else {}), **self.where}
+        return {
+            "screen": self.id,
+            "name": self.name,
+            "visible": self.visible,
+            "focused": self.focused,
+            "last_touched_seconds_ago": round(time.time() - self.input_at) if self.input_at else None,
+            **({"default": True} if chosen else {}),
+            **self.where,
+        }
 
 
 def _resolve(loop, fut, value=None, error=None):
     def done():
         if not fut.done():
             fut.set_exception(error) if error else fut.set_result(value)
+
     try:
         loop.call_soon_threadsafe(done)
     except RuntimeError:  # that loop is closed: nobody is waiting any more
@@ -144,16 +152,21 @@ class Hub:
         """This person's open apps, the default one first."""
         with self.lock:
             now = time.monotonic()
-            found = [s for (uid, _), s in self.screens.items()
-                     if uid == user_id and (s.waiter or now - s.seen_at < LIVE_SECONDS)]
+            found = [
+                s
+                for (uid, _), s in self.screens.items()
+                if uid == user_id and (s.waiter or now - s.seen_at < LIVE_SECONDS)
+            ]
         return sorted(found, key=lambda s: (not s.visible, not s.focused, -s.input_at, -s.seen_at))
 
     def pick(self, user_id, which=None) -> Screen:
         """The screen asked for (its id, or a part of its name), else the one used last."""
         live = self.live(user_id)
         if not live:
-            raise NoScreen("MangaVibe isn't open anywhere for you right now. Open it in a browser or the "
-                           "Android app (logged in as you), with Remote control switched on.")
+            raise NoScreen(
+                "MangaVibe isn't open anywhere for you right now. Open it in a browser or the "
+                "Android app (logged in as you), with Remote control switched on."
+            )
         if not which:
             return live[0]
         which = str(which).strip()

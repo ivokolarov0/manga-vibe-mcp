@@ -6,6 +6,7 @@ another's only their own). A key is `mvk_<user id>_<secret>`; only its SHA-256 i
 own `mcp_keys` setting (`user:<id>:mcp_keys`, the owner's is `mcp_keys`), so deleting an account
 deletes its keys too (users.forget). The secret is long and random, so a fast hash is enough.
 """
+
 import hashlib
 import hmac
 import re
@@ -23,8 +24,8 @@ from app.plugins.sdk import SessionLocal, get_setting, set_setting
 
 KEY = "mcp_keys"
 MAX_KEYS = 20
-PATH = "/mcp"                        # where assistants connect
-INNER = "/api/plugins/mcp/api/mcp"   # the plugin's own route that answers it (api.py)
+PATH = "/mcp"  # where assistants connect
+INNER = "/api/plugins/mcp/api/mcp"  # the plugin's own route that answers it (api.py)
 TOKEN = re.compile(r"^mvk_(\d+)_([A-Za-z0-9_-]{20,})$")
 USED_EVERY = 600  # "last used" is saved at most this often (seconds), not on every call
 
@@ -62,8 +63,13 @@ def create(db, user_id, name) -> tuple[dict, str]:
     key_id = secrets.token_hex(8)
     while key_id in taken:
         key_id = secrets.token_hex(8)
-    row = {"id": key_id, "name": (name or "").strip()[:60] or "Assistant",
-           "hash": _hash(secret), "created": _now(), "used": None}
+    row = {
+        "id": key_id,
+        "name": (name or "").strip()[:60] or "Assistant",
+        "hash": _hash(secret),
+        "created": _now(),
+        "used": None,
+    }
     set_setting(db, setting_key(user_id), keys + [row])
     return row, f"mvk_{user_id}_{secret}"
 
@@ -84,6 +90,7 @@ def user_of_token(token: str):
         return None
     user_id, digest = int(m[1]), _hash(m[2])
     from app.plugins import manager
+
     with SessionLocal() as db:
         keys = list_keys(db, user_id)
         found = next((k for k in keys if hmac.compare_digest(k.get("hash", ""), digest)), None)
@@ -161,8 +168,9 @@ class KeyGuard:
             return await _refuse(403, "MangaVibe's MCP server doesn't take calls from web pages")(scope, receive, send)
         user = await run_in_threadpool(user_of_token, token)
         if user is None:
-            return await _refuse(401, "A MangaVibe key is needed (Settings → Remote control): "
-                                      "send it as Authorization: Bearer <key>")(scope, receive, send)
+            return await _refuse(
+                401, "A MangaVibe key is needed (Settings → Remote control): send it as Authorization: Bearer <key>"
+            )(scope, receive, send)
         scope = {**scope, "path": INNER, "raw_path": INNER.encode(), users.SCOPE_KEY: user}
         with users.acting_as(user):
             return await self.app(scope, receive, send)
