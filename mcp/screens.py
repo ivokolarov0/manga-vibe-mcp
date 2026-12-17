@@ -247,8 +247,8 @@ def _new_hub() -> Hub:
     old = getattr(state, "hub", None)
     if old is not None:
         old.clear("Remote control was reloaded; try again")
-    state.hub = Hub()
-    return state.hub
+    new = vars(state)["hub"] = Hub()
+    return new
 
 
 _STATE = "mangavibe_mcp_state"  # not under mangavibe_plugin_mcp., which a reload removes

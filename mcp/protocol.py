@@ -59,7 +59,7 @@ def as_content(value: object) -> dict:
     if isinstance(value, str):
         return {"content": [{"type": "text", "text": value}]}
     text = json.dumps(value, ensure_ascii=False, indent=1, default=str)
-    out = {"content": [{"type": "text", "text": text}]}
+    out: dict[str, object] = {"content": [{"type": "text", "text": text}]}
     if isinstance(value, dict):
         out["structuredContent"] = value
     return out
