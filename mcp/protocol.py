@@ -6,6 +6,7 @@ never has to start a conversation. No sessions either: each request carries its 
 Written out here (~100 lines) instead of adding the `mcp` package and its dependencies.
 https://modelcontextprotocol.io/specification
 """
+
 import json
 import logging
 import traceback
@@ -37,6 +38,7 @@ def _version():
 
         def app_version():
             return updater.current().get("version") or "dev"
+
     try:
         return app_version()
     except Exception:
@@ -98,10 +100,15 @@ async def handle_one(msg):
         return _error(id_, -32602, "params must be an object")
     if method == "initialize":
         asked = params.get("protocolVersion")
-        return _result(id_, {"protocolVersion": asked if asked in VERSIONS else VERSIONS[0],
-                             "capabilities": {"tools": {"listChanged": False}},
-                             "serverInfo": {"name": "MangaVibe", "title": "MangaVibe", "version": _version()},
-                             "instructions": INSTRUCTIONS})
+        return _result(
+            id_,
+            {
+                "protocolVersion": asked if asked in VERSIONS else VERSIONS[0],
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {"name": "MangaVibe", "title": "MangaVibe", "version": _version()},
+                "instructions": INSTRUCTIONS,
+            },
+        )
     if method == "ping":
         return _result(id_, {})
     if method == "tools/list":

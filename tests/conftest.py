@@ -11,6 +11,7 @@ library). The plugin (mcp/) is copied into that data folder's plugins/ folder be
 the app imports it as `mangavibe_plugin_mcp`, exactly as an owner installs it. Nothing in the app's
 checkout or its dev data is touched.
 """
+
 import os
 import shutil
 import sys

@@ -4,6 +4,7 @@
 - screens/poll, screens/state, screens/result: the open pages (mcp.js) wait for commands and answer them
 - screens, keys, info: Settings → Remote control (everyone's own)
 """
+
 import json
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -21,6 +22,7 @@ router = APIRouter()
 
 
 # ---------------------------------------------------------------- MCP
+
 
 @router.post("/mcp")
 async def mcp(request: Request):
@@ -44,6 +46,7 @@ def mcp_no_stream():
 
 
 # ---------------------------------------------------------------- the open pages
+
 
 class ScreenInfo(BaseModel):
     screen: str = Field(min_length=1, max_length=64)
@@ -89,6 +92,7 @@ def screens_list():
 
 
 # ---------------------------------------------------------------- keys (each person's own)
+
 
 @router.get("/keys")
 def list_keys(ctx: Context = Depends(plugin_ctx)):

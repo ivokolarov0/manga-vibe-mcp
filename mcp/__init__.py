@@ -19,13 +19,16 @@ http://<the app's address>/mcp. A key acts as its person (app/users.py).
 Plugins add tools: `mcp_tools` and run_mcp_tool() on the server, MangaVibe.screenCommand() in the page.
 See the README and MangaVibe's docs/PLUGINS.md (Assistants and voice control).
 """
+
 from pathlib import Path
 
 from app.plugins import BUILTIN, Plugin
 
 if (BUILTIN / "mcp" / "__init__.py").exists():  # MangaVibe 2.17.0: its own copy is loaded instead
-    raise RuntimeError("This MangaVibe still has Remote control built in, which is used instead. "
-                       "Update MangaVibe to a version newer than 2.17.0 to use this plugin.")
+    raise RuntimeError(
+        "This MangaVibe still has Remote control built in, which is used instead. "
+        "Update MangaVibe to a version newer than 2.17.0 to use this plugin."
+    )
 
 from . import api, keys  # noqa: E402
 
@@ -42,11 +45,15 @@ class RemoteControl(Plugin):
     name = "Remote control (MCP)"
     version = "1.4.0"  # a release tagged v<version> is offered as an update (see README)
     repo = "ivokolarov0/manga-vibe-mcp"
-    description = ("Lets an assistant use MangaVibe for you through MCP: search, read, turn pages, change "
-                   "settings and press any button on an open screen. The base for voice control.")
-    permissions = ["Answers assistants at /mcp that bring one of your keys; each acts as the person who made it",
-                   "Open pages ask the server for an assistant's commands and do them",
-                   "Keeps the keys (only their hashes) in MangaVibe's database; connects to nothing"]
+    description = (
+        "Lets an assistant use MangaVibe for you through MCP: search, read, turn pages, change "
+        "settings and press any button on an open screen. The base for voice control."
+    )
+    permissions = [
+        "Answers assistants at /mcp that bring one of your keys; each acts as the person who made it",
+        "Open pages ask the server for an assistant's commands and do them",
+        "Keeps the keys (only their hashes) in MangaVibe's database; connects to nothing",
+    ]
     enabled_by_default = False  # a new way into the app: the owner switches it on
     router = api.router
     middleware = keys.KeyGuard

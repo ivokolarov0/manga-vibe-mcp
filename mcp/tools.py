@@ -11,6 +11,7 @@ Two kinds (see MangaVibe's DECISIONS.md, "Remote control: an MCP server"):
 Plugins add tools of both kinds: `mcp_tools` + run_mcp_tool() on the server, and
 MangaVibe.screenCommand() in their script (Plugin API 13). Their names are `<plugin id>__<name>`.
 """
+
 import json
 import re
 from dataclasses import dataclass, field
@@ -31,7 +32,9 @@ except ImportError:  # MangaVibe before Plugin API 68
 
     def asgi_app():
         from app.main import app
+
         return app
+
 
 from .screens import NoScreen, ScreenTimeout, hub
 
@@ -46,26 +49,33 @@ class Tool:
     description: str
     params: dict = field(default_factory=dict)
     required: list = field(default_factory=list)
-    run: object = None          # async fn(args) -> result
-    screen: bool = False        # works on an open app: gets a `screen` parameter
-    admin: bool = False         # only for people who manage the app
-    plugin: str = ""            # a plugin's tool: its id
-    read_only: bool = False     # changes nothing (a hint for the assistant)
+    run: object = None  # async fn(args) -> result
+    screen: bool = False  # works on an open app: gets a `screen` parameter
+    admin: bool = False  # only for people who manage the app
+    plugin: str = ""  # a plugin's tool: its id
+    read_only: bool = False  # changes nothing (a hint for the assistant)
 
     def schema(self):
         props = dict(self.params)
         if self.screen:
             props["screen"] = {"type": "string", "description": SCREEN_PARAM}
-        out = {"name": self.name, "description": self.description,
-               "inputSchema": {"type": "object", "properties": props,
-                               **({"required": list(self.required)} if self.required else {})}}
+        out = {
+            "name": self.name,
+            "description": self.description,
+            "inputSchema": {
+                "type": "object",
+                "properties": props,
+                **({"required": list(self.required)} if self.required else {}),
+            },
+        }
         if self.read_only:
             out["annotations"] = {"readOnlyHint": True}
         return out
 
 
-SCREEN_PARAM = ("Which open app to use: its screen id or part of its name (screens_list). Leave it out "
-                "for the one used last.")
+SCREEN_PARAM = (
+    "Which open app to use: its screen id or part of its name (screens_list). Leave it out for the one used last."
+)
 BUILTIN: dict[str, Tool] = {}
 
 
@@ -73,25 +83,47 @@ def tool(name, description, params=None, required=(), screen=False, read_only=Fa
     def add(fn):
         BUILTIN[name] = Tool(name, description, params or {}, list(required), fn, screen, read_only=read_only)
         return fn
+
     return add
 
 
 # ---------------------------------------------------------------- calling the app's own API
+
 
 async def call_api(method, path, params=None, body=None, raw=False):
     """A request to the app as the current user, through every middleware (the plugins' guards
     too). Returns the JSON answer; raises ToolError with the app's message on an error."""
     app = asgi_app()
     user = users.current()
-    query = urlencode([(k, v) for k, v in (params.items() if isinstance(params, dict) else params or [])
-                       for v in (v if isinstance(v, (list, tuple)) else [v]) if v is not None])
+    query = urlencode(
+        [
+            (k, v)
+            for k, v in (params.items() if isinstance(params, dict) else params or [])
+            for v in (v if isinstance(v, (list, tuple)) else [v])
+            if v is not None
+        ]
+    )
     data = b"" if body is None else json.dumps(body).encode()
-    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method.upper(),
-             "scheme": "http", "path": path, "raw_path": path.encode(), "root_path": "",
-             "query_string": query.encode(), "client": ("127.0.0.1", 0), "server": ("mangavibe", 80),
-             "headers": [(b"host", b"mangavibe"), (b"content-type", b"application/json"),
-                         (b"content-length", str(len(data)).encode())],
-             users.SCOPE_KEY: user, "mangavibe.internal": True}
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": method.upper(),
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "root_path": "",
+        "query_string": query.encode(),
+        "client": ("127.0.0.1", 0),
+        "server": ("mangavibe", 80),
+        "headers": [
+            (b"host", b"mangavibe"),
+            (b"content-type", b"application/json"),
+            (b"content-length", str(len(data)).encode()),
+        ],
+        users.SCOPE_KEY: user,
+        "mangavibe.internal": True,
+    }
     sent = False
 
     async def receive():
@@ -142,22 +174,52 @@ def me():
 # plugin can replace or extend the built-in one, and GET /api/library/schema says what it has. These
 # copies of the built-in ones are only for a MangaVibe from before that (a test checks they still match).
 FILTERS = {
-    "read": ("Reading status", {"unread": "Unread", "reading": "Reading", "completed": "Completed",
-                                "on_hold": "On hold", "dropped": "Dropped", "plan_to_read": "Plan to read"}),
-    "pub": ("Publication", {"RELEASING": "Releasing", "FINISHED": "Finished", "HIATUS": "Hiatus",
-                            "CANCELLED": "Cancelled", "NOT_YET_RELEASED": "Not yet released",
-                            "UNKNOWN": "Unknown status"}),
+    "read": (
+        "Reading status",
+        {
+            "unread": "Unread",
+            "reading": "Reading",
+            "completed": "Completed",
+            "on_hold": "On hold",
+            "dropped": "Dropped",
+            "plan_to_read": "Plan to read",
+        },
+    ),
+    "pub": (
+        "Publication",
+        {
+            "RELEASING": "Releasing",
+            "FINISHED": "Finished",
+            "HIATUS": "Hiatus",
+            "CANCELLED": "Cancelled",
+            "NOT_YET_RELEASED": "Not yet released",
+            "UNKNOWN": "Unknown status",
+        },
+    ),
     "match": ("Metadata", {"matched": "Has metadata", "attention": "Needs attention", "unmatched": "No metadata"}),
-    "format": ("Format", {"manga": "Manga", "manhwa": "Manhwa", "manhua": "Manhua", "one_shot": "One-shot",
-                          "novel": "Novel"}),
-    "have": ("Collection", {"complete": "Complete collection", "incomplete": "Incomplete collection",
-                            "unknown": "Can't tell if complete"}),
+    "format": (
+        "Format",
+        {"manga": "Manga", "manhwa": "Manhwa", "manhua": "Manhua", "one_shot": "One-shot", "novel": "Novel"},
+    ),
+    "have": (
+        "Collection",
+        {"complete": "Complete collection", "incomplete": "Incomplete collection", "unknown": "Can't tell if complete"},
+    ),
     # MangaVibe #404: the series' content rating (the owner's, else the metadata's)
-    "rating": ("Content rating", {"safe": "Safe", "suggestive": "Suggestive", "mature": "Mature",
-                                  "unrated": "Unrated"}),
+    "rating": (
+        "Content rating",
+        {"safe": "Safe", "suggestive": "Suggestive", "mature": "Mature", "unrated": "Unrated"},
+    ),
 }
-SORTS = {"title": "Title", "added": "Recently added", "updated": "Recently updated", "read": "Recently read",
-         "score": "Score", "year": "Year", "unread": "Unread count"}
+SORTS = {
+    "title": "Title",
+    "added": "Recently added",
+    "updated": "Recently updated",
+    "read": "Recently read",
+    "score": "Score",
+    "year": "Year",
+    "unread": "Unread count",
+}
 NUMBERS = ("year_min", "year_max", "score_min", "chapters_min", "chapters_max", "volumes_min", "volumes_max")
 
 
@@ -165,14 +227,16 @@ NUMBERS = ("year_min", "year_max", "score_min", "chapters_min", "chapters_max", 
 class Library:
     """What the library can be filtered and sorted by now: {param: (label, {value: label})} for the
     filters that take values from a list, and {sort: label}."""
+
     choices: dict
     sorts: dict
     other: list = field(default_factory=list)  # the other filters: {key, label, kind, params}
-    plugin: str = ""                            # the plugin doing the job ("" before Plugin API 16)
+    plugin: str = ""  # the plugin doing the job ("" before Plugin API 16)
 
 
 def _has_schema() -> bool:
     from app import plugins as app_plugins
+
     return getattr(app_plugins, "API_VERSION", 0) >= 16
 
 
@@ -182,10 +246,16 @@ async def library() -> Library:
     if not _has_schema():  # the content rating filter came long after (MangaVibe #404)
         return Library({k: v for k, v in FILTERS.items() if k != "rating"}, dict(SORTS))
     s = await call_api("GET", "/api/library/schema")
-    choices = {f["params"][0]: (f["label"], dict(f.get("options") or []))
-               for f in s["filters"] if f.get("kind") == "choice" and f.get("params")}
-    other = [{k: f[k] for k in ("key", "label", "kind", "params") if k in f}
-             for f in s["filters"] if f.get("kind") != "choice"]
+    choices = {
+        f["params"][0]: (f["label"], dict(f.get("options") or []))
+        for f in s["filters"]
+        if f.get("kind") == "choice" and f.get("params")
+    }
+    other = [
+        {k: f[k] for k in ("key", "label", "kind", "params") if k in f}
+        for f in s["filters"]
+        if f.get("kind") != "choice"
+    ]
     return Library(choices, {x["key"]: x["label"] for x in s["sorts"]}, other, s.get("plugin") or "")
 
 
@@ -203,15 +273,28 @@ FILTER_PARAMS = {
     **{k: _list(f"{label}: any of these (values from library_filters)") for k, (label, _) in FILTERS.items()},
     "favorites": {"type": "boolean", "description": "Only favorites"},
     "letter": {"type": "string", "description": "Titles starting with this letter (A-Z), or # for the rest"},
-    "year_min": {"type": "integer"}, "year_max": {"type": "integer"},
+    "year_min": {"type": "integer"},
+    "year_max": {"type": "integer"},
     "score_min": {"type": "integer", "description": "At least this score (0-100)"},
     "chapters_min": {"type": "integer", "description": "Published chapters at least (from the metadata)"},
-    "chapters_max": {"type": "integer"}, "volumes_min": {"type": "integer"}, "volumes_max": {"type": "integer"},
-    "length_unknown": {"type": "boolean", "description": "With a chapters/volumes range: also series whose length isn't known"},
+    "chapters_max": {"type": "integer"},
+    "volumes_min": {"type": "integer"},
+    "volumes_max": {"type": "integer"},
+    "length_unknown": {
+        "type": "boolean",
+        "description": "With a chapters/volumes range: also series whose length isn't known",
+    },
     "sort": {"type": "string", "description": "One of library_filters' sorts, e.g. title, added, read"},
-    "order": {"type": "string", "enum": ["asc", "desc"], "description": "Default: the sort's own (A-Z for title, newest/most first for most)"},
-    "more": {"type": "object", "description": "More query parameters: other filters library_filters lists, "
-             "and what plugins describe (e.g. the libraries plugin's shelf)"},
+    "order": {
+        "type": "string",
+        "enum": ["asc", "desc"],
+        "description": "Default: the sort's own (A-Z for title, newest/most first for most)",
+    },
+    "more": {
+        "type": "object",
+        "description": "More query parameters: other filters library_filters lists, "
+        "and what plugins describe (e.g. the libraries plugin's shelf)",
+    },
 }
 
 
@@ -268,87 +351,157 @@ def _as_list(v):
 
 
 def card(s):
-    return {"series_id": s["id"], "title": s["title"], "reading_status": s.get("reading_status"),
-            "books": s.get("book_count"), "unread": s.get("unread_count"), "favorite": s.get("favorite"),
-            "publication": s.get("publication_status")}
+    return {
+        "series_id": s["id"],
+        "title": s["title"],
+        "reading_status": s.get("reading_status"),
+        "books": s.get("book_count"),
+        "unread": s.get("unread_count"),
+        "favorite": s.get("favorite"),
+        "publication": s.get("publication_status"),
+    }
 
 
-@tool("library_filters", "The library's filters and what each can be set to: reading status, publication, "
-      "metadata, format, collection, the genres and tags in use (with how many series have them), sorts, "
-      "letters and length. Use the values with library_search or screen_library.", read_only=True)
+@tool(
+    "library_filters",
+    "The library's filters and what each can be set to: reading status, publication, "
+    "metadata, format, collection, the genres and tags in use (with how many series have them), sorts, "
+    "letters and length. Use the values with library_search or screen_library.",
+    read_only=True,
+)
 async def library_filters(args):
     lib = await library()
     tags = await call_api("GET", "/api/tags")
-    out = {"filters": {k: {"label": label, "values": values} for k, (label, values) in lib.choices.items()},
-           "genres_and_tags": [{"name": t["name"], "kind": t["kind"], "series": t["count"]} for t in tags],
-           "sorts": lib.sorts, "letters": "A-Z or #",
-           "numbers": {"year_min/year_max": "start year", "score_min": "score 0-100",
-                       "chapters_min/chapters_max, volumes_min/volumes_max": "published length (metadata)"},
-           "favorites": "true: only favorites", "q": "words in titles and authors",
-           "plugins": "Plugins may add their own tools for more (e.g. libraries, saved searches)."}
+    out = {
+        "filters": {k: {"label": label, "values": values} for k, (label, values) in lib.choices.items()},
+        "genres_and_tags": [{"name": t["name"], "kind": t["kind"], "series": t["count"]} for t in tags],
+        "sorts": lib.sorts,
+        "letters": "A-Z or #",
+        "numbers": {
+            "year_min/year_max": "start year",
+            "score_min": "score 0-100",
+            "chapters_min/chapters_max, volumes_min/volumes_max": "published length (metadata)",
+        },
+        "favorites": "true: only favorites",
+        "q": "words in titles and authors",
+        "plugins": "Plugins may add their own tools for more (e.g. libraries, saved searches).",
+    }
     # filters that aren't the built-in ones (a plugin's): the tools take their values in `more`
     extra = sorted(lib.choices.keys() - FILTERS.keys())
     if extra:
-        out["more_filters"] = {k: f"in `more`, e.g. more={{\"{k}\": [...]}}" for k in extra}
+        out["more_filters"] = {k: f'in `more`, e.g. more={{"{k}": [...]}}' for k in extra}
     if lib.plugin:
         out["filtered_by"] = lib.plugin  # the plugin doing the library's filters and sorting
     return out
 
 
-@tool("library_search", "Search and filter the library; gives the matching series (id, title, reading status, "
-      "unread books). Without filters, everything. To show the result on a screen, use screen_library.",
-      {**FILTER_PARAMS, "offset": {"type": "integer", "description": "Skip this many (paging)"},
-       "limit": {"type": "integer", "description": "How many, at most 100 (default 30)"}}, read_only=True)
+@tool(
+    "library_search",
+    "Search and filter the library; gives the matching series (id, title, reading status, "
+    "unread books). Without filters, everything. To show the result on a screen, use screen_library.",
+    {
+        **FILTER_PARAMS,
+        "offset": {"type": "integer", "description": "Skip this many (paging)"},
+        "limit": {"type": "integer", "description": "How many, at most 100 (default 30)"},
+    },
+    read_only=True,
+)
 async def library_search(args):
-    q = filter_query(args, await library()) + [("cursor", int(args.get("offset") or 0)),
-                              ("limit", max(1, min(int(args.get("limit") or 30), 100)))]
+    q = filter_query(args, await library()) + [
+        ("cursor", int(args.get("offset") or 0)),
+        ("limit", max(1, min(int(args.get("limit") or 30), 100))),
+    ]
     r = await call_api("GET", "/api/series", q)
     return {"total": r["total"], "next_offset": r["next_cursor"], "series": [card(s) for s in r["items"]]}
 
 
-@tool("continue_reading", "What the person is in the middle of, the last read first: the series and the book "
-      "and page to go on with.", read_only=True)
+@tool(
+    "continue_reading",
+    "What the person is in the middle of, the last read first: the series and the book and page to go on with.",
+    read_only=True,
+)
 async def continue_reading(args):
     r = await call_api("GET", "/api/continue-reading")
-    return [{**card(s), "continue": {"book_id": s["continue"]["book_id"], "label": s["continue"]["label"],
-                                     "page": s["continue"]["page"] + 1, "pages": s["continue"]["page_count"]}}
-            for s in r]
+    return [
+        {
+            **card(s),
+            "continue": {
+                "book_id": s["continue"]["book_id"],
+                "label": s["continue"]["label"],
+                "page": s["continue"]["page"] + 1,
+                "pages": s["continue"]["page_count"],
+            },
+        }
+        for s in r
+    ]
 
 
 # ---------------------------------------------------------------- one series
 
-@tool("series_get", "A series: its details (titles, description, genres, authors, status) and its books in "
-      "reading order, each with how far it is read; `continue` is the book to go on with.",
-      {"series_id": {"type": "integer"},
-       "description": {"type": "boolean", "description": "Include the description (default true)"}},
-      ["series_id"], read_only=True)
+
+@tool(
+    "series_get",
+    "A series: its details (titles, description, genres, authors, status) and its books in "
+    "reading order, each with how far it is read; `continue` is the book to go on with.",
+    {
+        "series_id": {"type": "integer"},
+        "description": {"type": "boolean", "description": "Include the description (default true)"},
+    },
+    ["series_id"],
+    read_only=True,
+)
 async def series_get(args):
     sid = int(args["series_id"])
     s = await call_api("GET", f"/api/series/{sid}")
     books = await call_api("GET", f"/api/series/{sid}/books")
-    out = {**card(s), "titles": s["titles"], "authors": s["authors"], "year": s["start_year"],
-           "score": s["average_score"], "format": s["format"], "chapters_total": s["chapters_total"],
-           "volumes_total": s["volumes_total"], "genres_and_tags": [t["name"] for t in s["tags"] if not t["spoiler"]],
-           "reading_mode": s["direction"], "manual_reading_status": s["manual_reading_status"],
-           "continue": s["continue"] and {**s["continue"], "page": s["continue"]["page"] + 1},
-           "plugin_fields": {f["label"]: f["value"] for f in s["plugin_fields"]},
-           "books": [{"book_id": b["id"], "label": b["label"], "pages": b["page_count"],
-                      "read": b["completed"], "page": b["page"] + 1 if b["page"] and not b["completed"] else None,
-                      **({"error": b["error"]} if b["error"] else {}),
-                      **({"badges": [x["text"] for x in b["badges"]]} if b.get("badges") else {})} for b in books]}
+    out = {
+        **card(s),
+        "titles": s["titles"],
+        "authors": s["authors"],
+        "year": s["start_year"],
+        "score": s["average_score"],
+        "format": s["format"],
+        "chapters_total": s["chapters_total"],
+        "volumes_total": s["volumes_total"],
+        "genres_and_tags": [t["name"] for t in s["tags"] if not t["spoiler"]],
+        "reading_mode": s["direction"],
+        "manual_reading_status": s["manual_reading_status"],
+        "continue": s["continue"] and {**s["continue"], "page": s["continue"]["page"] + 1},
+        "plugin_fields": {f["label"]: f["value"] for f in s["plugin_fields"]},
+        "books": [
+            {
+                "book_id": b["id"],
+                "label": b["label"],
+                "pages": b["page_count"],
+                "read": b["completed"],
+                "page": b["page"] + 1 if b["page"] and not b["completed"] else None,
+                **({"error": b["error"]} if b["error"] else {}),
+                **({"badges": [x["text"] for x in b["badges"]]} if b.get("badges") else {}),
+            }
+            for b in books
+        ],
+    }
     if args.get("description", True):
         out["description"] = s["description"]
     return out
 
 
-@tool("series_update", "Change a series for the person: reading status (or back to worked out from progress), "
-      "favorite, and the reading mode (paged or vertical; admins).",
-      {"series_id": {"type": "integer"},
-       "reading_status": {"type": "string", "enum": [*READING_STATUSES, "auto"],
-                          "description": "auto: worked out from what is read"},
-       "favorite": {"type": "boolean"},
-       "reading_mode": {"type": "string", "enum": ["paged", "vertical", "default"]}},
-      ["series_id"])
+@tool(
+    "series_update",
+    "Change a series for the person: reading status (or back to worked out from progress), "
+    "favorite, and the reading mode (paged or vertical; admins).",
+    {
+        "series_id": {"type": "integer"},
+        "reading_status": {
+            "type": "string",
+            "enum": [*READING_STATUSES, "auto"],
+            "description": "auto: worked out from what is read",
+        },
+        "favorite": {"type": "boolean"},
+        "reading_mode": {"type": "string", "enum": ["paged", "vertical", "default"]},
+    },
+    ["series_id"],
+)
 async def series_update(args):
     body = {}
     if args.get("reading_status") == "auto":
@@ -366,12 +519,16 @@ async def series_update(args):
     return "Done"
 
 
-@tool("mark_read", "Mark books read or unread: one book, every book of a series, or a series' books before "
-      "one (\"read up to here\").",
-      {"book_id": {"type": "integer", "description": "One book"},
-       "series_id": {"type": "integer", "description": "Every book of this series"},
-       "before_book_id": {"type": "integer", "description": "With series_id: only the books before this one"},
-       "read": {"type": "boolean", "description": "true: read (default), false: unread"}})
+@tool(
+    "mark_read",
+    'Mark books read or unread: one book, every book of a series, or a series\' books before one ("read up to here").',
+    {
+        "book_id": {"type": "integer", "description": "One book"},
+        "series_id": {"type": "integer", "description": "Every book of this series"},
+        "before_book_id": {"type": "integer", "description": "With series_id: only the books before this one"},
+        "read": {"type": "boolean", "description": "true: read (default), false: unread"},
+    },
+)
 async def mark_read(args):
     read = str(args.get("read", True)).strip().lower() not in ("false", "0", "no", "off")
     if args.get("book_id"):
@@ -401,35 +558,46 @@ SETTINGS = {
     "grid_columns": ("Grid columns", ["auto", "4", "5", "6", "8", "10", "12"]),
     "page_width": ("Page width", ["contained", "full"]),
     "page_width_series": ("Series page full width as well", [True, False]),
-    "card_width": ("Card width (px, with auto columns)", ["auto", "120", "140", "160", "180", "200", "240", "280", "320"]),
+    "card_width": (
+        "Card width (px, with auto columns)",
+        ["auto", "120", "140", "160", "180", "200", "240", "280", "320"],
+    ),
     "nav_position": ("Navigation bar", ["bottom", "top"]),
     "library_listing": ("Library listing", ["lazy", "paged"]),
     "library_page_size": ("Series per page", [40, 80, 120]),
     "library_view": ("Library view", ["grid", "list"]),
     "language": ("The app's language (auto: the browser's)", ["auto", "en", "bg", "de", "ja"]),
     "series_book_view": ("Series books view, unless picked on the series' page", ["grid", "list", "shelf"]),
-    "home_layout": ("Home page rows: {\"order\": [row ids], \"hidden\": [row ids]} (ids from GET /api/home/sections)",
-                    None),
+    "home_layout": (
+        'Home page rows: {"order": [row ids], "hidden": [row ids]} (ids from GET /api/home/sections)',
+        None,
+    ),
     # the Shelf view's books (Settings → Display → Bookshelf, MangaVibe #351); the server checks the ranges
     "shelf_turn": ("Bookshelf turn: a whole number of degrees, 0 (covers out) to 90 (spines out); 18 leans them", None),
     "shelf_height": ("Bookshelf book height: px, 160-520 (small 196, medium 368, large 490)", None),
     "shelf_overlap": ("Bookshelf overlap: % of a cover the book before it hides, 0-55 (only while covers show)", None),
     "shelf_eye": ("Bookshelf view from above: px, 0-420; higher shows more of the paper on top", None),
     "shelf_wood": ("Bookshelf wood", ["oak", "walnut", "birch", "white"]),
-    "shelf_ribbon": ("Bookshelf: where the volume being read shows its ribbon (auto: the face that shows more)",
-                     ["auto", "spine", "cover"]),
+    "shelf_ribbon": (
+        "Bookshelf: where the volume being read shows its ribbon (auto: the face that shows more)",
+        ["auto", "spine", "cover"],
+    ),
     "reader_mode": ("Default reading mode", ["paged", "vertical"]),
     "reader_fit": ("Fit", ["screen", "width", "height", "original"]),
     "reader_spread": ("Two pages side by side (off, on wide screens, always)", ["off", "auto", "on"]),
     "auto_fullscreen": ("Fullscreen on first tap", [True, False]),
     "preload": ("Pages to preload", [2, 3, 4, 5, 8]),
     "reader_autohide": ("Hide the reader controls after (seconds, 0 never)", [3, 5, 8, 15, 0]),
-    "reader_top_bar": ("Reader top bar: hide with the controls, always visible, or while the page leaves room",
-                       ["hide", "always", "room"]),
+    "reader_top_bar": (
+        "Reader top bar: hide with the controls, always visible, or while the page leaves room",
+        ["hide", "always", "room"],
+    ),
     "reader_drawer_side": ("Reading hand", ["right", "left"]),
     "reader_tap_layout": ("Tap zones", ["default", "one-handed", "off"]),
-    "reader_progress": ("Reader progress line: along which edge of the screen, or hidden",
-                        ["bottom", "top", "left", "right", "hidden"]),
+    "reader_progress": (
+        "Reader progress line: along which edge of the screen, or hidden",
+        ["bottom", "top", "left", "right", "hidden"],
+    ),
     "reader_volume_keys": ("Android app: volume buttons turn pages", [True, False]),
     "overlay_opacity": ("Overlay box background (%)", [100, 75, 50, 25, 0]),
     "overlay_outline": ("Overlay text outline", ["off", "thin", "thick"]),
@@ -437,13 +605,22 @@ SETTINGS = {
     "reader_contrast": ("Page contrast (%)", [75, 100, 125, 150]),
     "reader_colors": ("Page colours", ["normal", "dark", "warm", "dark-warm"]),
     "reader_crop": ("Crop plain white or black borders off the pages (MangaVibe #397)", ["off", "on"]),
-    "reader_wide": ("Wide pages (a double page, one page at a time): whole, split in two, or turned to fit",
-                    ["whole", "split", "turn"]),
-    "reader_split_order": ("Which half of a split double page comes first (auto: the series' page order)",
-                           ["right", "left", "auto"]),
-    "reader_scroll_speed": ("Vertical mode's auto-scroll speed, 1 (slow) to 10 (fast)", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
-    "reader_scroll_touch": ("Auto-scroll after touching the page: goes on (resume) or stays paused",
-                            ["resume", "pause"]),
+    "reader_wide": (
+        "Wide pages (a double page, one page at a time): whole, split in two, or turned to fit",
+        ["whole", "split", "turn"],
+    ),
+    "reader_split_order": (
+        "Which half of a split double page comes first (auto: the series' page order)",
+        ["right", "left", "auto"],
+    ),
+    "reader_scroll_speed": (
+        "Vertical mode's auto-scroll speed, 1 (slow) to 10 (fast)",
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+    ),
+    "reader_scroll_touch": (
+        "Auto-scroll after touching the page: goes on (resume) or stays paused",
+        ["resume", "pause"],
+    ),
     "auto_match": ("Match new series automatically", [True, False]),
     "match_threshold": ("Auto-accept match score (0-100)", None),
     "include_adult": ("Include adult results from AniList", [True, False]),
@@ -451,21 +628,38 @@ SETTINGS = {
 }
 
 
-@tool("settings_get", "The app's settings: each one's value, what it can be, and whether the person may change "
-      "it (Settings → Reader, the theme and the layout are everyone's own; the rest only admins change). "
-      "Plugins' own settings are under api_request /api/plugins (admins).", read_only=True)
+@tool(
+    "settings_get",
+    "The app's settings: each one's value, what it can be, and whether the person may change "
+    "it (Settings → Reader, the theme and the layout are everyone's own; the rest only admins change). "
+    "Plugins' own settings are under api_request /api/plugins (admins).",
+    read_only=True,
+)
 async def settings_get(args):
     s = await call_api("GET", "/api/settings")
     admin = users.current().can_manage
-    return {"you": me(), "settings": {
-        k: {"label": label, "value": s.get(k), **({"values": values} if values else {}),
-            "yours": k in PERSONAL_SETTINGS, "may_change": admin or k in PERSONAL_SETTINGS}
-        for k, (label, values) in SETTINGS.items()}}
+    return {
+        "you": me(),
+        "settings": {
+            k: {
+                "label": label,
+                "value": s.get(k),
+                **({"values": values} if values else {}),
+                "yours": k in PERSONAL_SETTINGS,
+                "may_change": admin or k in PERSONAL_SETTINGS,
+            }
+            for k, (label, values) in SETTINGS.items()
+        },
+    }
 
 
-@tool("settings_change", "Change settings, e.g. {\"reader_mode\": \"vertical\", \"theme\": \"light\"} (names and "
-      "values from settings_get). Open apps show the change at once.",
-      {"values": {"type": "object", "description": "setting name -> new value"}}, ["values"])
+@tool(
+    "settings_change",
+    'Change settings, e.g. {"reader_mode": "vertical", "theme": "light"} (names and '
+    "values from settings_get). Open apps show the change at once.",
+    {"values": {"type": "object", "description": "setting name -> new value"}},
+    ["values"],
+)
 async def settings_change(args):
     values = args.get("values") or {}
     if not isinstance(values, dict):
@@ -501,14 +695,20 @@ async def settings_change(args):
 API_PATH = re.compile(r"^/api/[A-Za-z0-9_\-./%~]*$")
 
 
-@tool("api_request", "Call MangaVibe's own HTTP API for anything the other tools don't cover (e.g. plugins' "
-      "APIs at /api/plugins/<id>/api/..., Needs attention at /api/attention, scanning at /api/scan). Runs "
-      "as you, with your rights. See docs/developers.md and the routes in app/api/ of MangaVibe's repo "
-      "(github.com/ivokolarov0/manga-vibe).",
-      {"method": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"]},
-       "path": {"type": "string", "description": "Starts with /api/"},
-       "query": {"type": "object", "description": "Query parameters"},
-       "body": {"description": "JSON body"}}, ["method", "path"])
+@tool(
+    "api_request",
+    "Call MangaVibe's own HTTP API for anything the other tools don't cover (e.g. plugins' "
+    "APIs at /api/plugins/<id>/api/..., Needs attention at /api/attention, scanning at /api/scan). Runs "
+    "as you, with your rights. See docs/developers.md and the routes in app/api/ of MangaVibe's repo "
+    "(github.com/ivokolarov0/manga-vibe).",
+    {
+        "method": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"]},
+        "path": {"type": "string", "description": "Starts with /api/"},
+        "query": {"type": "object", "description": "Query parameters"},
+        "body": {"description": "JSON body"},
+    },
+    ["method", "path"],
+)
 async def api_request(args):
     path = str(args.get("path") or "")
     if not API_PATH.match(path) or ".." in path:
@@ -518,11 +718,13 @@ async def api_request(args):
 
 # ---------------------------------------------------------------- the screens
 
+
 async def on_screen(args, command_type, **command_args):
     """Send one command to a screen; its answer, with which screen did it."""
     try:
-        screen, answer = await hub.send(users.current_id(), {"type": command_type, "args": command_args},
-                                        args.get("screen"))
+        screen, answer = await hub.send(
+            users.current_id(), {"type": command_type, "args": command_args}, args.get("screen")
+        )
     except (NoScreen, ScreenTimeout, RuntimeError) as e:  # RuntimeError: the page said it couldn't
         raise ToolError(str(e)) from None
     if isinstance(answer, dict):
@@ -530,50 +732,89 @@ async def on_screen(args, command_type, **command_args):
     return answer
 
 
-@tool("screens_list", "Who you are, and the apps you have open (browser tabs, the Android app): which one screen "
-      "tools use by default (the one used last), and what each shows.", read_only=True)
+@tool(
+    "screens_list",
+    "Who you are, and the apps you have open (browser tabs, the Android app): which one screen "
+    "tools use by default (the one used last), and what each shows.",
+    read_only=True,
+)
 async def screens_list(args):
     live = hub.live(users.current_id())
-    return {"you": me(), "screens": [s.public(chosen=(i == 0)) for i, s in enumerate(live)],
-            **({} if live else {"note": "Nothing open. Open MangaVibe in a browser or the Android app, "
-                                        "logged in as you, to use the screen tools."})}
+    return {
+        "you": me(),
+        "screens": [s.public(chosen=(i == 0)) for i, s in enumerate(live)],
+        **(
+            {}
+            if live
+            else {
+                "note": "Nothing open. Open MangaVibe in a browser or the Android app, "
+                "logged in as you, to use the screen tools."
+            }
+        ),
+    }
 
 
-@tool("screen_describe", "What is on the screen now, for someone who can't see it: the page, its heading, what is "
-      "open over it (a sheet, a dialog, the reader's options), the reader's state, and the buttons, links, "
-      "fields and switches shown, each with a ref for screen_press / screen_fill. Call it again after "
-      "the screen changed: refs only last until the next describe.",
-      {"all": {"type": "boolean", "description": "Every control, not only the first 150"}}, screen=True,
-      read_only=True)
+@tool(
+    "screen_describe",
+    "What is on the screen now, for someone who can't see it: the page, its heading, what is "
+    "open over it (a sheet, a dialog, the reader's options), the reader's state, and the buttons, links, "
+    "fields and switches shown, each with a ref for screen_press / screen_fill. Call it again after "
+    "the screen changed: refs only last until the next describe.",
+    {"all": {"type": "boolean", "description": "Every control, not only the first 150"}},
+    screen=True,
+    read_only=True,
+)
 async def screen_describe(args):
     return await on_screen(args, "describe", all=bool(args.get("all")))
 
 
-@tool("screen_press", "Press a button, link, tab, switch or checkbox on the screen, by its ref from "
-      "screen_describe. Gives what the screen shows afterwards.",
-      {"ref": {"type": "integer"}}, ["ref"], screen=True)
+@tool(
+    "screen_press",
+    "Press a button, link, tab, switch or checkbox on the screen, by its ref from "
+    "screen_describe. Gives what the screen shows afterwards.",
+    {"ref": {"type": "integer"}},
+    ["ref"],
+    screen=True,
+)
 async def screen_press(args):
     return await on_screen(args, "press", ref=int(args["ref"]))
 
 
-@tool("screen_fill", "Type into a field, pick an option of a dropdown (by its value or text), or set a switch "
-      "(true/false) or slider, by its ref from screen_describe.",
-      {"ref": {"type": "integer"}, "value": {"type": ["string", "number", "boolean"]},
-       "submit": {"type": "boolean", "description": "Press Enter afterwards (e.g. to search)"}},
-      ["ref", "value"], screen=True)
+@tool(
+    "screen_fill",
+    "Type into a field, pick an option of a dropdown (by its value or text), or set a switch "
+    "(true/false) or slider, by its ref from screen_describe.",
+    {
+        "ref": {"type": "integer"},
+        "value": {"type": ["string", "number", "boolean"]},
+        "submit": {"type": "boolean", "description": "Press Enter afterwards (e.g. to search)"},
+    },
+    ["ref", "value"],
+    screen=True,
+)
 async def screen_fill(args):
     return await on_screen(args, "fill", ref=int(args["ref"]), value=args["value"], submit=bool(args.get("submit")))
 
 
-@tool("screen_key", "Press a key on the screen, e.g. Escape (closes what is open), ArrowRight / ArrowLeft (turn "
-      "the page), Home, End, PageDown, f (fullscreen).",
-      {"key": {"type": "string"}}, ["key"], screen=True)
+@tool(
+    "screen_key",
+    "Press a key on the screen, e.g. Escape (closes what is open), ArrowRight / ArrowLeft (turn "
+    "the page), Home, End, PageDown, f (fullscreen).",
+    {"key": {"type": "string"}},
+    ["key"],
+    screen=True,
+)
 async def screen_key(args):
     return await on_screen(args, "key", key=str(args["key"]))
 
 
-@tool("screen_scroll", "Scroll the page (e.g. to load more of the library, or see more of a series page).",
-      {"direction": {"type": "string", "enum": ["down", "up", "top", "bottom"]}}, ["direction"], screen=True)
+@tool(
+    "screen_scroll",
+    "Scroll the page (e.g. to load more of the library, or see more of a series page).",
+    {"direction": {"type": "string", "enum": ["down", "up", "top", "bottom"]}},
+    ["direction"],
+    screen=True,
+)
 async def screen_scroll(args):
     return await on_screen(args, "scroll", direction=args["direction"])
 
@@ -581,12 +822,21 @@ async def screen_scroll(args):
 VIEWS = ["library", "continue", "series", "read", "settings", "back"]
 
 
-@tool("screen_navigate", "Go to a page of the app: library, continue (Continue reading), series (series_id), read "
-      "(book_id, or series_id to continue that series; page from 1), settings (section: e.g. reader, display, "
-      "library, plugins, updates, or a plugin's own page), or back.",
-      {"to": {"type": "string", "enum": VIEWS}, "series_id": {"type": "integer"}, "book_id": {"type": "integer"},
-       "page": {"type": "integer", "description": "read: the page, from 1"},
-       "section": {"type": "string", "description": "settings: which page"}}, ["to"], screen=True)
+@tool(
+    "screen_navigate",
+    "Go to a page of the app: library, continue (Continue reading), series (series_id), read "
+    "(book_id, or series_id to continue that series; page from 1), settings (section: e.g. reader, display, "
+    "library, plugins, updates, or a plugin's own page), or back.",
+    {
+        "to": {"type": "string", "enum": VIEWS},
+        "series_id": {"type": "integer"},
+        "book_id": {"type": "integer"},
+        "page": {"type": "integer", "description": "read: the page, from 1"},
+        "section": {"type": "string", "description": "settings: which page"},
+    },
+    ["to"],
+    screen=True,
+)
 async def screen_navigate(args):
     to = args.get("to")
     if to == "back":
@@ -618,62 +868,105 @@ async def screen_navigate(args):
     return await on_screen(args, "go", address=address)
 
 
-@tool("screen_library", "Show the library on the screen with these filters and sort (the same as library_search). "
-      "Without any, it shows everything (clears the filters).", FILTER_PARAMS, screen=True)
+@tool(
+    "screen_library",
+    "Show the library on the screen with these filters and sort (the same as library_search). "
+    "Without any, it shows everything (clears the filters).",
+    FILTER_PARAMS,
+    screen=True,
+)
 async def screen_library(args):
     query = urlencode(filter_query(args, await library()))
     return await on_screen(args, "go", address="#/" + (f"?{query}" if query else ""))
 
 
-@tool("reader_state", "The open book on the screen: series, book, page (from 1) of how many, reading mode, the "
-      "previous and next book, whether the reading options are open, and what plugins put there "
-      "(overlays to switch on or off, buttons, for reader_plugin).", screen=True, read_only=True)
+@tool(
+    "reader_state",
+    "The open book on the screen: series, book, page (from 1) of how many, reading mode, the "
+    "previous and next book, whether the reading options are open, and what plugins put there "
+    "(overlays to switch on or off, buttons, for reader_plugin).",
+    screen=True,
+    read_only=True,
+)
 async def reader_state(args):
     return await on_screen(args, "reader", action="state")
 
 
-@tool("reader_turn", "Turn the page in the open book: next or previous, one or more pages. At the last page, "
-      "next shows the end; next again opens the next book.",
-      {"direction": {"type": "string", "enum": ["next", "previous"]},
-       "pages": {"type": "integer", "description": "How many (default 1)"}}, ["direction"], screen=True)
+@tool(
+    "reader_turn",
+    "Turn the page in the open book: next or previous, one or more pages. At the last page, "
+    "next shows the end; next again opens the next book.",
+    {
+        "direction": {"type": "string", "enum": ["next", "previous"]},
+        "pages": {"type": "integer", "description": "How many (default 1)"},
+    },
+    ["direction"],
+    screen=True,
+)
 async def reader_turn(args):
-    return await on_screen(args, "reader", action="turn", forward=args.get("direction") != "previous",
-                           pages=max(1, min(int(args.get("pages") or 1), 500)))
+    return await on_screen(
+        args,
+        "reader",
+        action="turn",
+        forward=args.get("direction") != "previous",
+        pages=max(1, min(int(args.get("pages") or 1), 500)),
+    )
 
 
-@tool("reader_go_to", "In the reader: go to a page of this book (from 1), or open the next / previous book or "
-      "another book by id (at page, if given).",
-      {"page": {"type": "integer"}, "book": {"type": "string", "description": "next, previous or a book id"}},
-      screen=True)
+@tool(
+    "reader_go_to",
+    "In the reader: go to a page of this book (from 1), or open the next / previous book or "
+    "another book by id (at page, if given).",
+    {"page": {"type": "integer"}, "book": {"type": "string", "description": "next, previous or a book id"}},
+    screen=True,
+)
 async def reader_go_to(args):
     page = args.get("page")
     if args.get("book"):
-        return await on_screen(args, "reader", action="book", which=str(args["book"]),
-                               page=None if page is None else max(int(page) - 1, 0))
+        return await on_screen(
+            args, "reader", action="book", which=str(args["book"]), page=None if page is None else max(int(page) - 1, 0)
+        )
     if page is None:
         raise ToolError("Give page or book")
     return await on_screen(args, "reader", action="page", page=max(int(page) - 1, 0))
 
 
-@tool("reader_mode", "Read the open series as pages (one at a time) or vertical (a long strip, for webtoons). "
-      "It is saved for the series (admins).",
-      {"mode": {"type": "string", "enum": ["paged", "vertical"]}}, ["mode"], screen=True)
+@tool(
+    "reader_mode",
+    "Read the open series as pages (one at a time) or vertical (a long strip, for webtoons). "
+    "It is saved for the series (admins).",
+    {"mode": {"type": "string", "enum": ["paged", "vertical"]}},
+    ["mode"],
+    screen=True,
+)
 async def reader_mode(args):
     return await on_screen(args, "reader", action="mode", mode=args["mode"])
 
 
-@tool("reader_options", "Open or close the reader's options (the drawer with page, chapter, mode, fit, page look, "
-      "fullscreen and the plugins' buttons); then screen_describe lists them.",
-      {"open": {"type": "boolean"}}, ["open"], screen=True)
+@tool(
+    "reader_options",
+    "Open or close the reader's options (the drawer with page, chapter, mode, fit, page look, "
+    "fullscreen and the plugins' buttons); then screen_describe lists them.",
+    {"open": {"type": "boolean"}},
+    ["open"],
+    screen=True,
+)
 async def reader_options(args):
     return await on_screen(args, "reader", action="options", open=bool(args["open"]))
 
 
-@tool("reader_plugin", "Use what a plugin put in the reader: switch its overlay (e.g. a translation) on or off, or "
-      "press one of its buttons (names from reader_state).",
-      {"plugin": {"type": "string"}, "button": {"type": "string", "description": "A button's key"},
-       "overlay": {"type": "boolean", "description": "Switch its overlay on (true) or off (false)"}},
-      ["plugin"], screen=True)
+@tool(
+    "reader_plugin",
+    "Use what a plugin put in the reader: switch its overlay (e.g. a translation) on or off, or "
+    "press one of its buttons (names from reader_state).",
+    {
+        "plugin": {"type": "string"},
+        "button": {"type": "string", "description": "A button's key"},
+        "overlay": {"type": "boolean", "description": "Switch its overlay on (true) or off (false)"},
+    },
+    ["plugin"],
+    screen=True,
+)
 async def reader_plugin(args):
     if args.get("button"):
         return await on_screen(args, "reader", action="press", plugin=args["plugin"], key=args["button"])
@@ -687,30 +980,43 @@ async def reader_close(args):
     return await on_screen(args, "reader", action="leave")
 
 
-@tool("reader_auto_scroll", "Vertical mode (webtoons): start or stop scrolling by itself, at a speed from 1 (slow) "
-      "to 10 (fast), kept as the person's auto-scroll speed. reader_state's auto_scroll says whether it runs.",
-      {"on": {"type": "boolean"}, "speed": {"type": "integer", "minimum": 1, "maximum": 10}}, ["on"], screen=True)
+@tool(
+    "reader_auto_scroll",
+    "Vertical mode (webtoons): start or stop scrolling by itself, at a speed from 1 (slow) "
+    "to 10 (fast), kept as the person's auto-scroll speed. reader_state's auto_scroll says whether it runs.",
+    {"on": {"type": "boolean"}, "speed": {"type": "integer", "minimum": 1, "maximum": 10}},
+    ["on"],
+    screen=True,
+)
 async def reader_auto_scroll(args):
     speed = args.get("speed")
     on = args["on"] is True or str(args["on"]).strip().lower() in ("true", "1", "yes", "on")  # "false" is off
-    return await on_screen(args, "reader", action="autoscroll", on=on,
-                           speed=None if speed is None else max(1, min(int(speed), 10)))
+    return await on_screen(
+        args, "reader", action="autoscroll", on=on, speed=None if speed is None else max(1, min(int(speed), 10))
+    )
 
 
 # ---------------------------------------------------------------- the person's own: bookmarks, stats, lists
 # (MangaVibe's built-in plugins; a tool says so when its plugin is switched off)
 
+
 def _tz(args):
     return args.get("time_zone") or None
 
 
-@tool("bookmarks", "The person's bookmarks (pages marked inside books, with a note): list them (all, a series' "
-      "or a book's), add one or remove one.",
-      {"action": {"type": "string", "enum": ["list", "add", "remove"]},
-       "series_id": {"type": "integer", "description": "list: only this series'"},
-       "book_id": {"type": "integer", "description": "list: only this book's; add/remove: the book"},
-       "page": {"type": "integer", "description": "add/remove: the page, from 1"},
-       "note": {"type": "string", "description": "add: a note (optional)"}}, ["action"])
+@tool(
+    "bookmarks",
+    "The person's bookmarks (pages marked inside books, with a note): list them (all, a series' "
+    "or a book's), add one or remove one.",
+    {
+        "action": {"type": "string", "enum": ["list", "add", "remove"]},
+        "series_id": {"type": "integer", "description": "list: only this series'"},
+        "book_id": {"type": "integer", "description": "list: only this book's; add/remove: the book"},
+        "page": {"type": "integer", "description": "add/remove: the page, from 1"},
+        "note": {"type": "string", "description": "add: a note (optional)"},
+    },
+    ["action"],
+)
 async def bookmarks(args):
     action = args["action"]
     if action == "list":
@@ -721,8 +1027,10 @@ async def bookmarks(args):
         else:
             rows = await call_api("GET", "/api/bookmarks", {"limit": BOOKMARKS_MAX})
             if len(rows) >= BOOKMARKS_MAX:
-                return {"bookmarks": _pages_from_1(rows),
-                        "note": f"Only the newest {BOOKMARKS_MAX}: ask for a series' or a book's to see older ones"}
+                return {
+                    "bookmarks": _pages_from_1(rows),
+                    "note": f"Only the newest {BOOKMARKS_MAX}: ask for a series' or a book's to see older ones",
+                }
         return _pages_from_1(rows)
     if not args.get("book_id") or args.get("page") is None:
         raise ToolError("Give book_id and page (from 1)")
@@ -768,28 +1076,44 @@ def _list_books(books) -> list:
     return [{**b, "page": b["page"] + 1 if b.get("page") and not b.get("completed") else None} for b in books]
 
 
-@tool("reading_stats", "The person's reading statistics: time read, pages, chapters and volumes today, this week, "
-      "month and year, streaks, the most read series, genres and authors; or one year in review.",
-      {"year": {"type": "integer", "description": "A year in review instead of the summary"},
-       "time_zone": {"type": "string", "description": "e.g. Europe/Sofia, for what counts as today"}},
-      read_only=True)
+@tool(
+    "reading_stats",
+    "The person's reading statistics: time read, pages, chapters and volumes today, this week, "
+    "month and year, streaks, the most read series, genres and authors; or one year in review.",
+    {
+        "year": {"type": "integer", "description": "A year in review instead of the summary"},
+        "time_zone": {"type": "string", "description": "e.g. Europe/Sofia, for what counts as today"},
+    },
+    read_only=True,
+)
 async def reading_stats(args):
     if args.get("year"):
-        return await call_api("GET", "/api/plugins/reading-stats/api/year", {"year": int(args["year"]), "tz": _tz(args)})
+        return await call_api(
+            "GET", "/api/plugins/reading-stats/api/year", {"year": int(args["year"]), "tz": _tz(args)}
+        )
     return await call_api("GET", "/api/plugins/reading-stats/api/summary", {"tz": _tz(args)})
 
 
-@tool("collections", "Collections (series grouped by hand, e.g. \"Monogatari\") and reading lists (books from any "
-      "series in the order to read them): list them, show one, make one, add or remove series (a collection) "
-      "or books (a reading list), delete one. To show one on the screen: screen_library with "
-      "more={\"collection\": id}.",
-      {"action": {"type": "string", "enum": ["list", "get", "create", "add", "remove", "delete"]},
-       "id": {"type": "integer", "description": "The collection or list (get, add, remove, delete)"},
-       "kind": {"type": "string", "enum": ["collection", "list"], "description": "list/create: which kind"},
-       "name": {"type": "string", "description": "create: its name"},
-       "shared": {"type": "boolean", "description": "create: everyone can see it"},
-       "ids": {"type": "array", "items": {"type": "integer"},
-               "description": "Series ids (a collection) or book ids (a reading list)"}}, ["action"])
+@tool(
+    "collections",
+    'Collections (series grouped by hand, e.g. "Monogatari") and reading lists (books from any '
+    "series in the order to read them): list them, show one, make one, add or remove series (a collection) "
+    "or books (a reading list), delete one. To show one on the screen: screen_library with "
+    'more={"collection": id}.',
+    {
+        "action": {"type": "string", "enum": ["list", "get", "create", "add", "remove", "delete"]},
+        "id": {"type": "integer", "description": "The collection or list (get, add, remove, delete)"},
+        "kind": {"type": "string", "enum": ["collection", "list"], "description": "list/create: which kind"},
+        "name": {"type": "string", "description": "create: its name"},
+        "shared": {"type": "boolean", "description": "create: everyone can see it"},
+        "ids": {
+            "type": "array",
+            "items": {"type": "integer"},
+            "description": "Series ids (a collection) or book ids (a reading list)",
+        },
+    },
+    ["action"],
+)
 async def collections(args):
     base, action = "/api/plugins/collections/api/lists", args["action"]
     if action == "list":
@@ -797,8 +1121,16 @@ async def collections(args):
     if action == "create":
         if not args.get("kind") or not args.get("name"):
             raise ToolError("Give kind and name")
-        out = await call_api("POST", base, body={"kind": args["kind"], "name": args["name"],
-                                                "shared": bool(args.get("shared")), "ids": list(args.get("ids") or [])})
+        out = await call_api(
+            "POST",
+            base,
+            body={
+                "kind": args["kind"],
+                "name": args["name"],
+                "shared": bool(args.get("shared")),
+                "ids": list(args.get("ids") or []),
+            },
+        )
         hub.tell(users.current_id(), {"type": "refresh"})
         return out
     if not args.get("id"):
@@ -817,18 +1149,27 @@ async def collections(args):
         return out
     if not args.get("ids"):
         raise ToolError("Give ids")
-    out = await call_api("POST", f"{path}/items" if action == "add" else f"{path}/items/remove",
-                         body={"ids": [int(i) for i in args["ids"]]})
+    out = await call_api(
+        "POST",
+        f"{path}/items" if action == "add" else f"{path}/items/remove",
+        body={"ids": [int(i) for i in args["ids"]]},
+    )
     hub.tell(users.current_id(), {"type": "refresh"})
     return out
 
 
-@tool("want_to_read", "The person's Want to read list: series they don't have yet. List it, search AniList and "
-      "MangaBaka for a series to add (then add one of the results as it is), or remove one.",
-      {"action": {"type": "string", "enum": ["list", "search", "add", "remove"]},
-       "query": {"type": "string", "description": "search: a title"},
-       "entry": {"type": "object", "description": "add: one result of search, as it came"},
-       "item_id": {"type": "integer", "description": "remove: the item's id (from list)"}}, ["action"])
+@tool(
+    "want_to_read",
+    "The person's Want to read list: series they don't have yet. List it, search AniList and "
+    "MangaBaka for a series to add (then add one of the results as it is), or remove one.",
+    {
+        "action": {"type": "string", "enum": ["list", "search", "add", "remove"]},
+        "query": {"type": "string", "description": "search: a title"},
+        "entry": {"type": "object", "description": "add: one result of search, as it came"},
+        "item_id": {"type": "integer", "description": "remove: the item's id (from list)"},
+    },
+    ["action"],
+)
 async def want_to_read(args):
     base, action = "/api/plugins/want-to-read/api", args["action"]
     if action == "list":
@@ -849,38 +1190,66 @@ async def want_to_read(args):
     return out
 
 
-@tool("new_books", "What turned up in the library lately (the last 90 days), by day: for the series the person "
-      "follows, or all series. Also how many they haven't seen yet.",
-      {"all": {"type": "boolean", "description": "Every series, not only the ones followed"},
-       "time_zone": {"type": "string", "description": "e.g. Europe/Sofia, for the days"}}, read_only=True)
+@tool(
+    "new_books",
+    "What turned up in the library lately (the last 90 days), by day: for the series the person "
+    "follows, or all series. Also how many they haven't seen yet.",
+    {
+        "all": {"type": "boolean", "description": "Every series, not only the ones followed"},
+        "time_zone": {"type": "string", "description": "e.g. Europe/Sofia, for the days"},
+    },
+    read_only=True,
+)
 async def new_books(args):
-    return await call_api("GET", "/api/plugins/new-books/api/feed",
-                          {"scope": "all" if args.get("all") else "mine", "tz": _tz(args)})
+    return await call_api(
+        "GET", "/api/plugins/new-books/api/feed", {"scope": "all" if args.get("all") else "mine", "tz": _tz(args)}
+    )
 
 
-@tool("releases", "What's coming out: the next chapters of the series the person follows (estimated from how often "
-      "they came out lately on MangaUpdates: always an estimate), and what came out lately, marking what the "
-      "library doesn't have yet. E.g. \"what's coming out this week?\": days=7.",
-      {"days": {"type": "integer", "description": "How far ahead (default 14)"},
-       "back": {"type": "integer", "description": "How far back for what came out (default 14)"},
-       "scope": {"type": "string", "enum": ["mine", "favorites", "all"],
-                 "description": "Series followed (default), favorites, or all"}}, read_only=True)
+@tool(
+    "releases",
+    "What's coming out: the next chapters of the series the person follows (estimated from how often "
+    "they came out lately on MangaUpdates: always an estimate), and what came out lately, marking what the "
+    "library doesn't have yet. E.g. \"what's coming out this week?\": days=7.",
+    {
+        "days": {"type": "integer", "description": "How far ahead (default 14)"},
+        "back": {"type": "integer", "description": "How far back for what came out (default 14)"},
+        "scope": {
+            "type": "string",
+            "enum": ["mine", "favorites", "all"],
+            "description": "Series followed (default), favorites, or all",
+        },
+    },
+    read_only=True,
+)
 async def releases(args):
     days = max(1, min(int(args.get("days") or 14), 366))
     back = max(0, min(int(args.get("back") if args.get("back") is not None else 14), 366))
-    r = await call_api("GET", "/api/plugins/release-calendar/api/releases",
-                       {"scope": args.get("scope") or "mine", "days": days, "back": back})
+    r = await call_api(
+        "GET",
+        "/api/plugins/release-calendar/api/releases",
+        {"scope": args.get("scope") or "mine", "days": days, "back": back},
+    )
     drop = ("poster",)
-    return {"today": r["today"],
-            "coming": [{k: v for k, v in x.items() if k not in drop} for x in r["upcoming"]],
-            "out_lately": [{k: v for k, v in x.items() if k not in drop} for x in r["recent"]],
-            **({"note": f"Not ready yet: {r.get('waiting', 0)} series still to be asked on MangaUpdates (the first "
-                        "dates come within the hour)" if r.get("waiting")
-                        else "No series is matched on MangaUpdates, where the dates come from"}
-               if not r["checked"] else {})}
+    return {
+        "today": r["today"],
+        "coming": [{k: v for k, v in x.items() if k not in drop} for x in r["upcoming"]],
+        "out_lately": [{k: v for k, v in x.items() if k not in drop} for x in r["recent"]],
+        **(
+            {
+                "note": f"Not ready yet: {r.get('waiting', 0)} series still to be asked on MangaUpdates (the first "
+                "dates come within the hour)"
+                if r.get("waiting")
+                else "No series is matched on MangaUpdates, where the dates come from"
+            }
+            if not r["checked"]
+            else {}
+        ),
+    }
 
 
 # ---------------------------------------------------------------- the plugins' tools
+
 
 def tool_name(plugin_id, name) -> str:
     return re.sub(r"[^A-Za-z0-9_]", "_", f"{plugin_id}__{name}")[:64]
@@ -893,8 +1262,15 @@ def _plugin_tools(user) -> dict[str, Tool]:
             if t.admin and not user.can_manage:
                 continue
             name = tool_name(p.id, t.name)
-            out[name] = Tool(name, f"{p.name}: {t.description}", dict(t.params or {}), list(t.required or []),
-                             _server_runner(p.id, t.name), admin=t.admin, plugin=p.id)
+            out[name] = Tool(
+                name,
+                f"{p.name}: {t.description}",
+                dict(t.params or {}),
+                list(t.required or []),
+                _server_runner(p.id, t.name),
+                admin=t.admin,
+                plugin=p.id,
+            )
     # what the open apps' plugins offer (MangaVibe.screenCommand), from the screens that say so
     for s in hub.live(user.id):
         for c in s.commands:
@@ -902,9 +1278,15 @@ def _plugin_tools(user) -> dict[str, Tool]:
             if name in out or plugins.get(c["plugin"]) is None:
                 continue
             spec = c.get("spec") if isinstance(c.get("spec"), dict) else {}
-            out[name] = Tool(name, f"{c['plugin']} (on the screen): {spec.get('description') or c['name']}",
-                             dict(spec.get("params") or {}), list(spec.get("required") or []),
-                             _screen_runner(c["plugin"], c["name"]), screen=True, plugin=c["plugin"])
+            out[name] = Tool(
+                name,
+                f"{c['plugin']} (on the screen): {spec.get('description') or c['name']}",
+                dict(spec.get("params") or {}),
+                list(spec.get("required") or []),
+                _screen_runner(c["plugin"], c["name"]),
+                screen=True,
+                plugin=c["plugin"],
+            )
     return out
 
 
@@ -919,12 +1301,14 @@ def _server_runner(plugin_id, name):
                 result = p.run_mcp_tool(Context(p, db), name, args)
                 db.commit()
                 return result
+
         try:
             return await run_in_threadpool(work)
         except HTTPException as e:
             raise ToolError(f"{e.status_code}: {e.detail}") from None
         except (ValueError, KeyError, LookupError, PermissionError) as e:
             raise ToolError(str(e)) from None
+
     return run
 
 
@@ -932,6 +1316,7 @@ def _screen_runner(plugin_id, name):
     async def run(args):
         rest = {k: v for k, v in args.items() if k != "screen"}
         return await on_screen(args, "plugin", plugin=plugin_id, name=name, params=rest)
+
     return run
 
 
