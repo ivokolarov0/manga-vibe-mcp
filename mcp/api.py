@@ -111,7 +111,7 @@ def create_key(body: NewKey, ctx: Context = Depends(plugin_ctx)):
     try:
         row, token = keys.create(ctx.db, users.current_id(), body.name)
     except ValueError as e:
-        raise HTTPException(400, str(e))
+        raise HTTPException(400, str(e)) from e
     ctx.db.commit()
     return {**keys.public(row), "key": token}
 

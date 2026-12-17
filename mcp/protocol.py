@@ -20,7 +20,8 @@ log = logging.getLogger("mangavibe.mcp")
 # newest first; an older client gets the one it asks for, if it's one of these
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
-INSTRUCTIONS = """MangaVibe is a manga server: a library of series, each with books (volumes, chapters) read in its reader.
+INSTRUCTIONS = """MangaVibe is a manga server: a library of series, each with books (volumes, chapters) read in its \
+reader.
 You act as the person whose key this is, with their rights.
 - Data tools (library_search, series_get, continue_reading, settings_get...) work without any screen.
 - Screen tools (screen_*, reader_*) control an app the person has open (screens_list says which). To help
@@ -41,7 +42,7 @@ def _version():
 
     try:
         return app_version()
-    except Exception:
+    except Exception:  # noqa: BLE001 - the version is only shown to the client; "dev" will do
         return "dev"
 
 
@@ -83,7 +84,7 @@ async def call_tool(params):
         return {"content": [{"type": "text", "text": str(e)}], "isError": True}
     except (ValueError, TypeError) as e:
         return {"content": [{"type": "text", "text": f"Wrong arguments: {e}"}], "isError": True}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - a tool's bug goes back to the client as its answer, with the traceback logged
         log.error("MCP tool %s failed:\n%s", name, traceback.format_exc())
         return {"content": [{"type": "text", "text": f"{type(e).__name__}: {e}"}], "isError": True}
 
