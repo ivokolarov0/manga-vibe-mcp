@@ -20,6 +20,7 @@ import threading
 import time
 import types
 from dataclasses import dataclass, field
+from typing import Any
 
 POLL_SECONDS = 25  # how long a page's ask waits before it asks again
 LIVE_SECONDS = 45  # a page that hasn't asked for this long is gone
@@ -49,7 +50,7 @@ class Screen:
     queue: list = field(default_factory=list)  # commands not handed over yet
     waiter: tuple | None = None  # (loop, future) of the ask that is waiting
 
-    def public(self, chosen=False):
+    def public(self, chosen: bool = False) -> dict:
         return {
             "screen": self.id,
             "name": self.name,
@@ -61,8 +62,10 @@ class Screen:
         }
 
 
-def _resolve(loop, fut, value=None, error=None):
-    def done():
+def _resolve(
+    loop: asyncio.AbstractEventLoop, fut: asyncio.Future, value: object = None, error: BaseException | None = None
+) -> None:
+    def done() -> None:
         if not fut.done():
             fut.set_exception(error) if error else fut.set_result(value)
 
@@ -73,7 +76,7 @@ def _resolve(loop, fut, value=None, error=None):
 
 
 class Hub:
-    def __init__(self):
+    def __init__(self) -> None:
         self.lock = threading.Lock()
         self.screens: dict[tuple[int, str], Screen] = {}
         self.pending: dict[int, tuple] = {}  # command id -> (loop, future, user id, screen id)
@@ -81,7 +84,7 @@ class Hub:
 
     # ------------------------------------------------------------ the pages
 
-    def _update(self, user_id, info) -> Screen:
+    def _update(self, user_id: int, info: dict) -> Screen:
         sid = str(info.get("screen") or "")[:64]
         if not sid:
             raise ValueError("No screen id")
@@ -103,12 +106,12 @@ class Hub:
         s.seen_at = time.monotonic()
         return s
 
-    def report(self, user_id, info):
+    def report(self, user_id: int, info: dict) -> None:
         """A page says how it is now (shown, touched, what it shows), without waiting for commands."""
         with self.lock:
             self._update(user_id, info)
 
-    async def poll(self, user_id, info, timeout=None) -> list:
+    async def poll(self, user_id: int, info: dict, timeout: float | None = None) -> list:
         """A page asks for commands: those waiting, else the ones that come within `timeout` seconds."""
         loop = asyncio.get_running_loop()
         fut = loop.create_future()
@@ -132,7 +135,7 @@ class Hub:
                     s.waiter = None
                     s.seen_at = time.monotonic()  # it asked until now
 
-    def answer(self, user_id, screen_id, command_id, ok, value):
+    def answer(self, user_id: int, screen_id: str, command_id: int, ok: bool, value: object) -> bool:
         """The page did a command: hand its answer to the tool waiting for it."""
         with self.lock:
             found = self.pending.get(command_id)
@@ -148,7 +151,7 @@ class Hub:
 
     # ------------------------------------------------------------ the assistant's side
 
-    def live(self, user_id) -> list[Screen]:
+    def live(self, user_id: int) -> list[Screen]:
         """This person's open apps, the default one first."""
         with self.lock:
             now = time.monotonic()
@@ -159,7 +162,7 @@ class Hub:
             ]
         return sorted(found, key=lambda s: (not s.visible, not s.focused, -s.input_at, -s.seen_at))
 
-    def pick(self, user_id, which=None) -> Screen:
+    def pick(self, user_id: int, which: object = None) -> Screen:
         """The screen asked for (its id, or a part of its name), else the one used last."""
         live = self.live(user_id)
         if not live:
@@ -178,7 +181,9 @@ class Hub:
             return named[0]
         raise NoScreen(f"No open screen {which!r}. Open ones: " + ", ".join(f"{s.name} ({s.id})" for s in live))
 
-    async def send(self, user_id, command: dict, which=None, timeout=None):
+    async def send(
+        self, user_id: int, command: dict, which: object = None, timeout: float | None = None
+    ) -> tuple[Screen, Any]:
         """Send a command to a screen and wait for its answer. Returns (screen, answer)."""
         s = self.pick(user_id, which)
         loop = asyncio.get_running_loop()
@@ -201,7 +206,7 @@ class Hub:
                 if s.queue:  # not handed over: don't do it later, when nobody is waiting
                     s.queue = [c for c in s.queue if c.get("id") != cid]
 
-    def tell(self, user_id, command: dict):
+    def tell(self, user_id: int, command: dict) -> None:
         """Send a command to every open screen of this person, without waiting (e.g. settings changed)."""
         with self.lock:
             now = time.monotonic()
@@ -214,12 +219,12 @@ class Hub:
                     out, s.queue = s.queue, []
                     _resolve(*waiter, value=out)
 
-    def _forget_old(self):
+    def _forget_old(self) -> None:
         now = time.monotonic()
         for key in [k for k, s in self.screens.items() if not s.waiter and now - s.seen_at > FORGET_SECONDS]:
             del self.screens[key]
 
-    def clear(self, why="Remote control was switched off"):
+    def clear(self, why: str = "Remote control was switched off") -> None:
         with self.lock:
             for s in self.screens.values():
                 if s.waiter:

@@ -18,14 +18,19 @@ from app.plugins.web import plugin_ctx
 from . import keys, protocol
 from .screens import hub
 
-router = APIRouter()
+try:  # Plugin API 69: a route's return annotation is a type, not a response model FastAPI checks answers against
+    from app.plugins.sdk import Route
+except ImportError:  # an older MangaVibe: FastAPI's own routes, which take `-> dict` as a response model
+    from fastapi.routing import APIRoute as Route
+
+router = APIRouter(route_class=Route)
 
 
 # ---------------------------------------------------------------- MCP
 
 
 @router.post("/mcp")
-async def mcp(request: Request):
+async def mcp(request: Request) -> Response:
     if request.scope.get(users.SCOPE_KEY) is None:  # not through /mcp and its key check
         raise HTTPException(404, "Connect to /mcp with a key")
     try:
@@ -40,7 +45,7 @@ async def mcp(request: Request):
 
 @router.get("/mcp")
 @router.delete("/mcp")
-def mcp_no_stream():
+def mcp_no_stream() -> Response:
     # no event stream from the server, no sessions to end (protocol.py)
     return Response(status_code=405, headers={"Allow": "POST"})
 
@@ -59,13 +64,13 @@ class ScreenInfo(BaseModel):
 
 
 @router.post("/screens/poll")
-async def screens_poll(body: ScreenInfo):
+async def screens_poll(body: ScreenInfo) -> dict:
     """Wait for commands for this page (screens.POLL_SECONDS at most)."""
     return {"commands": await hub.poll(users.current_id(), body.model_dump())}
 
 
 @router.post("/screens/state")
-def screens_state(body: ScreenInfo):
+def screens_state(body: ScreenInfo) -> dict:
     hub.report(users.current_id(), body.model_dump())
     return {"ok": True}
 
@@ -79,14 +84,14 @@ class Answer(BaseModel):
 
 
 @router.post("/screens/result")
-def screens_result(body: Answer):
+def screens_result(body: Answer) -> dict:
     if body.id:
         hub.answer(users.current_id(), body.screen, body.id, body.ok, body.result if body.ok else body.error)
     return {"ok": True}
 
 
 @router.get("/screens")
-def screens_list():
+def screens_list() -> list[dict]:
     live = hub.live(users.current_id())
     return [s.public(chosen=(i == 0)) for i, s in enumerate(live)]
 
@@ -95,7 +100,7 @@ def screens_list():
 
 
 @router.get("/keys")
-def list_keys(ctx: Context = Depends(plugin_ctx)):
+def list_keys(ctx: Context = Depends(plugin_ctx)) -> list[dict]:
     return [keys.public(k) for k in keys.list_keys(ctx.db, users.current_id())]
 
 
@@ -104,7 +109,7 @@ class NewKey(BaseModel):
 
 
 @router.post("/keys")
-def create_key(body: NewKey, ctx: Context = Depends(plugin_ctx)):
+def create_key(body: NewKey, ctx: Context = Depends(plugin_ctx)) -> dict:
     """A new key; the key itself is in the answer only this once."""
     if users.current().id == 0:
         raise HTTPException(401, "Log in first")
@@ -117,7 +122,7 @@ def create_key(body: NewKey, ctx: Context = Depends(plugin_ctx)):
 
 
 @router.delete("/keys/{key_id}")
-def delete_key(key_id: str, ctx: Context = Depends(plugin_ctx)):
+def delete_key(key_id: str, ctx: Context = Depends(plugin_ctx)) -> dict:
     if not keys.delete(ctx.db, users.current_id(), key_id):
         raise HTTPException(404, "No such key")
     ctx.db.commit()
@@ -125,7 +130,7 @@ def delete_key(key_id: str, ctx: Context = Depends(plugin_ctx)):
 
 
 @router.get("/info")
-def info(request: Request):
+def info(request: Request) -> dict:
     """What the settings page shows: where to connect."""
     base = str(request.base_url).rstrip("/")
     return {"url": f"{base}{keys.PATH}"}

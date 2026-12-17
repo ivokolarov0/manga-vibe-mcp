@@ -16,8 +16,10 @@ import time
 from datetime import datetime, UTC
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse
 
+from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app import users
 from app.plugins.sdk import SessionLocal, get_setting, set_setting
@@ -45,15 +47,15 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def list_keys(db, user_id) -> list[dict]:
+def list_keys(db: Session, user_id: int) -> list[dict]:
     return list(get_setting(db, setting_key(user_id), []) or [])
 
 
-def public(k) -> dict:
+def public(k: dict) -> dict:
     return {"id": k["id"], "name": k["name"], "created": k.get("created"), "used": k.get("used")}
 
 
-def create(db, user_id, name) -> tuple[dict, str]:
+def create(db: Session, user_id: int, name: str) -> tuple[dict, str]:
     """A new key for this user: (its public row, the key itself, shown only once). Not committed."""
     keys = list_keys(db, user_id)
     if len(keys) >= MAX_KEYS:
@@ -74,7 +76,7 @@ def create(db, user_id, name) -> tuple[dict, str]:
     return row, f"mvk_{user_id}_{secret}"
 
 
-def delete(db, user_id, key_id) -> bool:
+def delete(db: Session, user_id: int, key_id: str) -> bool:
     keys = list_keys(db, user_id)
     left = [k for k in keys if k["id"] != key_id]
     if len(left) == len(keys):
@@ -83,7 +85,7 @@ def delete(db, user_id, key_id) -> bool:
     return True
 
 
-def user_of_token(token: str):
+def user_of_token(token: str) -> users.User | None:
     """The user a key belongs to (users.User), or None: unknown key, deleted account."""
     m = TOKEN.match((token or "").strip())
     if not m:
@@ -103,7 +105,7 @@ def user_of_token(token: str):
         return user
 
 
-def _mark_used(db, user_id, key_id):
+def _mark_used(db: Session, user_id: int, key_id: str) -> None:
     with _used_lock:
         if time.monotonic() - _used_saved.get((user_id, key_id), -USED_EVERY) < USED_EVERY:
             return
@@ -116,7 +118,7 @@ def _mark_used(db, user_id, key_id):
     db.commit()
 
 
-def token_of(scope) -> str:
+def token_of(scope: Scope) -> str:
     """The key from `Authorization: Bearer <key>`, else from ?key= (for clients that can't set headers)."""
     headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
     auth = headers.get("authorization", "")
@@ -125,7 +127,7 @@ def token_of(scope) -> str:
     return (parse_qs(scope.get("query_string", b"").decode("latin-1")).get("key") or [""])[0]
 
 
-def _hide_key(scope):
+def _hide_key(scope: Scope) -> None:
     """Take ?key= out of the request's query string, in the server's own scope (changed in place, not
     copied), so the access log doesn't write the key down. A proxy in front still logs what it saw."""
     query = scope.get("query_string", b"")
@@ -135,7 +137,7 @@ def _hide_key(scope):
     scope["query_string"] = urlencode([(k, v) for k, v in pairs if k != "key"]).encode("latin-1")
 
 
-def _cross_site(scope) -> bool:
+def _cross_site(scope: Scope) -> bool:
     """A web page from another site calling /mcp from someone's browser (MCP clients send no Origin).
     The spec asks servers to refuse it: it would let any site drive the app (DNS rebinding)."""
     headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
@@ -145,7 +147,7 @@ def _cross_site(scope) -> bool:
     return urlparse(origin).netloc.lower() != headers.get("host", "").lower()
 
 
-def _refuse(status, message, code=-32001):
+def _refuse(status: int, message: str, code: int = -32001) -> JSONResponse:
     body = {"jsonrpc": "2.0", "id": None, "error": {"code": code, "message": message}}
     headers = {"WWW-Authenticate": 'Bearer realm="MangaVibe"'} if status == 401 else {}
     return JSONResponse(body, status_code=status, headers=headers)
@@ -156,10 +158,10 @@ class KeyGuard:
     a key, and then runs as that key's person. It is handed on as the plugin's own route (INNER), with the
     user in the scope, so the accounts plugin doesn't ask for a login. Everything else passes."""
 
-    def __init__(self, app):
+    def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
-    async def __call__(self, scope, receive, send):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or scope["path"].rstrip("/") != PATH:
             return await self.app(scope, receive, send)
         token = token_of(scope)
