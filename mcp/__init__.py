@@ -30,7 +30,7 @@ if (BUILTIN / "mcp" / "__init__.py").exists():  # MangaVibe 2.17.0: its own copy
         "Update MangaVibe to a version newer than 2.17.0 to use this plugin."
     )
 
-from . import api, keys  # noqa: E402
+from . import api, keys
 
 HERE = Path(__file__).parent
 

@@ -25,7 +25,7 @@ def plugin_modules(client):
     """The plugin's modules as the app loaded them (mangavibe_plugin_mcp.*): a Reload plugins makes them
     anew, so they're imported from there, not before the app starts, and again for each test."""
     global keys, screens, tools
-    from mangavibe_plugin_mcp import keys, screens, tools  # noqa: F811
+    from mangavibe_plugin_mcp import keys, screens, tools
 
 
 @pytest.fixture
