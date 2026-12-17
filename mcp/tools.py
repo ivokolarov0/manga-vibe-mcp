@@ -49,13 +49,17 @@ class ToolError(Exception):
 Runner = Callable[[dict], Awaitable[Any]]  # a tool's function: its arguments -> its answer
 
 
+async def _no_run(args: dict) -> Any:
+    raise ToolError("This tool has nothing to run")
+
+
 @dataclass
 class Tool:
     name: str
     description: str
     params: dict = field(default_factory=dict)
     required: list = field(default_factory=list)
-    run: object = None  # async fn(args) -> result
+    run: Runner = _no_run  # async fn(args) -> result
     screen: bool = False  # works on an open app: gets a `screen` parameter
     admin: bool = False  # only for people who manage the app
     plugin: str = ""  # a plugin's tool: its id

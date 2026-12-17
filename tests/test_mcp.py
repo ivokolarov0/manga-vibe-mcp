@@ -2,10 +2,12 @@
 Keys act as their person, data tools go through the app's own API, screen tools reach an open page that
 polls for commands, and plugins add tools of their own (Plugin API 13)."""
 
+import importlib
 import json
 import re
 import threading
 import time
+import types
 
 import pytest
 from conftest import APP
@@ -17,7 +19,10 @@ from app.plugins import McpTool, Plugin, manager
 
 M = "/api/plugins/mcp/api"
 APP_JS = APP / "app" / "web" / "static" / "js" / "app.js"
-keys = screens = tools = None  # the plugin's modules, once the app has loaded it (plugin_modules)
+# the plugin's modules, once the app has loaded it (plugin_modules)
+keys: types.ModuleType
+screens: types.ModuleType
+tools: types.ModuleType
 
 
 @pytest.fixture(autouse=True)
@@ -25,7 +30,7 @@ def plugin_modules(client):
     """The plugin's modules as the app loaded them (mangavibe_plugin_mcp.*): a Reload plugins makes them
     anew, so they're imported from there, not before the app starts, and again for each test."""
     global keys, screens, tools
-    from mangavibe_plugin_mcp import keys, screens, tools
+    keys, screens, tools = (importlib.import_module(f"mangavibe_plugin_mcp.{m}") for m in ("keys", "screens", "tools"))
 
 
 @pytest.fixture
@@ -234,7 +239,7 @@ def test_api_request(client, key):
     assert manager.base_url != "http://mangavibe"
 
 
-def test_screens(client, key):
+def test_screens(client, key, monkeypatch):
     """A page polls for commands; a screen tool's command reaches it and its answer comes back."""
     mcp = Mcp(client, key)
     nothing = mcp.call("screen_describe")
@@ -266,32 +271,28 @@ def test_screens(client, key):
                     json={"screen": "tab1", "id": cmd["id"], "ok": True, "result": {"done": cmd["type"]}},
                 )
 
-    old = screens.POLL_SECONDS
-    screens.POLL_SECONDS = 2
-    try:
-        client.post(f"{M}/screens/state", json=page)  # it's there before its first command
-        listed = mcp.ok("screens_list")
-        assert listed["screens"][0]["name"] == "Firefox on Windows" and listed["screens"][0]["default"] is True
-        t = threading.Thread(target=browser)
-        t.start()
-        time.sleep(0.3)
-        assert mcp.ok("screen_navigate", to="series", series_id=5) == {"done": "go", "screen": "Firefox on Windows"}
-        assert got[-1]["args"] == {"address": "#/series/5"}
-        mcp.ok("screen_library", genre=["Romance"], read=["reading"], sort="added")
-        assert got[-1]["args"]["address"] == "#/?genre=Romance&read=reading&sort=added"
-        # the page's plugin commands are tools too
-        names = {x["name"] for x in mcp.rpc("tools/list")["result"]["tools"]}
-        assert "mcp__wave" in names
-        mcp.ok("mcp__wave", hand="left")
-        assert got[-1]["args"] == {"plugin": "mcp", "name": "wave", "params": {"hand": "left"}}
-        t.join(10)
-        # a screen asked for by a name it doesn't have
-        assert "No open screen" in mcp.call("reader_state", screen="tv")["content"][0]["text"]
-    finally:
-        screens.POLL_SECONDS = old
+    monkeypatch.setattr(screens, "POLL_SECONDS", 2)
+    client.post(f"{M}/screens/state", json=page)  # it's there before its first command
+    listed = mcp.ok("screens_list")
+    assert listed["screens"][0]["name"] == "Firefox on Windows" and listed["screens"][0]["default"] is True
+    t = threading.Thread(target=browser)
+    t.start()
+    time.sleep(0.3)
+    assert mcp.ok("screen_navigate", to="series", series_id=5) == {"done": "go", "screen": "Firefox on Windows"}
+    assert got[-1]["args"] == {"address": "#/series/5"}
+    mcp.ok("screen_library", genre=["Romance"], read=["reading"], sort="added")
+    assert got[-1]["args"]["address"] == "#/?genre=Romance&read=reading&sort=added"
+    # the page's plugin commands are tools too
+    names = {x["name"] for x in mcp.rpc("tools/list")["result"]["tools"]}
+    assert "mcp__wave" in names
+    mcp.ok("mcp__wave", hand="left")
+    assert got[-1]["args"] == {"plugin": "mcp", "name": "wave", "params": {"hand": "left"}}
+    t.join(10)
+    # a screen asked for by a name it doesn't have
+    assert "No open screen" in mcp.call("reader_state", screen="tv")["content"][0]["text"]
 
 
-def test_screen_errors_and_timeouts(client, key):
+def test_screen_errors_and_timeouts(client, key, monkeypatch):
     mcp = Mcp(client, key)
     page = {"screen": "tab2", "name": "Chrome"}
 
@@ -303,21 +304,18 @@ def test_screen_errors_and_timeouts(client, key):
                 json={"screen": "tab2", "id": cmd["id"], "ok": False, "error": "No book is open on this screen"},
             )
 
-    old = screens.POLL_SECONDS, screens.ANSWER_SECONDS
-    screens.POLL_SECONDS, screens.ANSWER_SECONDS = 2, 1
-    try:
-        client.post(f"{M}/screens/state", json=page)
-        t = threading.Thread(target=browser)
-        t.start()
-        time.sleep(0.3)
-        r = mcp.call("reader_turn", direction="next")
-        assert r["isError"] and r["content"][0]["text"] == "No book is open on this screen"
-        t.join(5)
-        # nobody answers: the tool says so instead of waiting forever
-        r = mcp.call("screen_key", key="Escape")
-        assert r["isError"] and "didn't answer" in r["content"][0]["text"]
-    finally:
-        screens.POLL_SECONDS, screens.ANSWER_SECONDS = old
+    monkeypatch.setattr(screens, "POLL_SECONDS", 2)
+    monkeypatch.setattr(screens, "ANSWER_SECONDS", 1)
+    client.post(f"{M}/screens/state", json=page)
+    t = threading.Thread(target=browser)
+    t.start()
+    time.sleep(0.3)
+    r = mcp.call("reader_turn", direction="next")
+    assert r["isError"] and r["content"][0]["text"] == "No book is open on this screen"
+    t.join(5)
+    # nobody answers: the tool says so instead of waiting forever
+    r = mcp.call("screen_key", key="Escape")
+    assert r["isError"] and "didn't answer" in r["content"][0]["text"]
 
 
 def test_plugin_tools(client, key):
@@ -499,13 +497,14 @@ def test_reload_frees_the_old_hub():
         fut = loop.create_future()
         old.screens[(1, "s")] = screens.Screen("s", 1, waiter=(loop, fut))
         spec = importlib.util.spec_from_file_location("mangavibe_mcp_reload_test", screens.__file__)
+        assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         loop.run_until_complete(asyncio.wait_for(fut, 1))
         assert fut.result() == [] and not old.screens and module.hub is not old
         assert sys.modules["mangavibe_mcp_state"].hub is module.hub
     finally:
-        sys.modules["mangavibe_mcp_state"].hub = old  # the app's own modules keep using this one
+        vars(sys.modules["mangavibe_mcp_state"])["hub"] = old  # the app's own modules keep using this one
         loop.close()
 
 
