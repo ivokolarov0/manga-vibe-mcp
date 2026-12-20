@@ -1277,6 +1277,60 @@ async def releases(args: dict) -> Any:
     }
 
 
+# ---------------------------------------------------------------- notifications (MangaVibe 3.x, issue #513)
+
+
+@tool(
+    "notifications",
+    "The person's notifications, newest first: what the app and plugins told them (a new version, new series "
+    "and books, problems...), each with its category, whether it's read, and a link in the app. Also the unread "
+    "count per category, the categories there are, and which ones they muted.",
+    {
+        "category": {"type": "string", "description": "Only this category's (a key from `categories`)"},
+        "unread": {"type": "boolean", "description": "Only the unread ones"},
+        "limit": {"type": "integer", "description": "How many at most (default 50, up to 500)"},
+    },
+    read_only=True,
+)
+async def notifications(args: dict) -> Any:
+    limit = max(0, min(int(args.get("limit") or 50), 500))
+    r = await call_api("GET", "/api/notifications", {"category": args.get("category") or None, "limit": limit})
+    if args.get("unread"):
+        r["items"] = [n for n in r["items"] if not n["read"]]
+    r.pop("version", None)  # the bell's change marker: nothing for an assistant
+    return r
+
+
+@tool(
+    "notifications_change",
+    "Change the person's notifications: mark one read (id), or all of them or one category's (no id); delete "
+    "one (id), or all or one category's; mute a category (nothing more in it reaches them) or unmute it.",
+    {
+        "action": {"type": "string", "enum": ["read", "delete", "mute", "unmute"]},
+        "id": {"type": "integer", "description": "One notification (read, delete)"},
+        "category": {"type": "string", "description": "Only this category's (read, delete); the one to (un)mute"},
+    },
+    ["action"],
+)
+async def notifications_change(args: dict) -> Any:
+    action, nid, category = args["action"], args.get("id"), args.get("category") or None
+    if action in ("mute", "unmute"):
+        if not category:
+            raise ToolError("Which category? Give `category` (see the notifications tool's `categories`)")
+        have = set((await call_api("GET", "/api/notifications/muted"))["categories"])
+        want = have | {category} if action == "mute" else have - {category}
+        return await call_api("PUT", "/api/notifications/muted", body={"categories": sorted(want)})
+    if action == "read":
+        if nid is not None:
+            return await call_api("POST", f"/api/notifications/{int(nid)}/read")
+        return await call_api("POST", "/api/notifications/read", {"category": category})
+    if action == "delete":
+        if nid is not None:
+            return await call_api("DELETE", f"/api/notifications/{int(nid)}")
+        return await call_api("DELETE", "/api/notifications", {"category": category})
+    raise ToolError(f"Unknown action {action!r}: read, delete, mute or unmute")
+
+
 # ---------------------------------------------------------------- the plugins' tools
 
 

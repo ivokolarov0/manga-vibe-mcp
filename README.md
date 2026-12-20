@@ -107,6 +107,7 @@ so they can't use it. Don't open MangaVibe to the internet for this.
 | `reading_stats` | your reading statistics, or a year in review |
 | `new_books` | what turned up in the library lately, for the series you follow or all |
 | `releases` | what's coming out (estimated next chapters) and what came out lately that you don't have |
+| `notifications`, `notifications_change` | your notifications (a new version, new books, problems...): list them; mark read, delete, mute or unmute a category. MangaVibe with Plugin API 85 or newer; muting, Plugin API 89 |
 | `api_request` | anything else, through MangaVibe's own API, as you |
 
 `collections`, `want_to_read`, `reading_stats`, `new_books` and `releases` use MangaVibe's built-in
