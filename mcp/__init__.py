@@ -24,6 +24,11 @@ from pathlib import Path
 
 from app.plugins import BUILTIN, Plugin
 
+try:
+    from app.plugins import Screenshot
+except ImportError:  # MangaVibe before Plugin API 84: everything works, its page just shows no pictures
+    Screenshot = None
+
 if (BUILTIN / "mcp" / "__init__.py").exists():  # MangaVibe 2.17.0: its own copy is loaded instead
     raise RuntimeError(
         "This MangaVibe still has Remote control built in, which is used instead. "
@@ -43,7 +48,7 @@ class RemoteControl(Plugin):
     id = "mcp"
     category = "system"
     name = "Remote control (MCP)"
-    version = "1.4.0"  # a release tagged v<version> is offered as an update (see README)
+    version = "1.4.1"  # a release tagged v<version> is offered as an update (see README)
     repo = "ivokolarov0/manga-vibe-mcp"
     description = (
         "Lets an assistant use MangaVibe for you through MCP: search, read, turn pages, change "
@@ -61,3 +66,30 @@ class RemoteControl(Plugin):
     js = _read("mcp.js")
     css = _read("mcp.css")
     html = {"settings": _read("settings.html")}
+    # what it adds, outlined, on its page (Plugin API 84); taken with MangaVibe's demo/plugin_shots.py from
+    # screenshots.json, which also gives plugins.json's entry
+    screenshots = (
+        [
+            Screenshot(
+                "shots/settings.png",
+                "Adds Remote control to Settings, for each account",
+                [{"x": 21.88, "y": 88.53, "w": 74.69, "h": 6.97}],
+            ),
+            Screenshot(
+                "shots/remote-control.png",
+                "The address to give an assistant, and a key for each assistant you use",
+                [
+                    {"x": 21.8, "y": 30.19, "w": 74.84, "h": 24.56},
+                    {"x": 21.8, "y": 54.75, "w": 74.84, "h": 27.88},
+                    {"x": 21.8, "y": 82.62, "w": 74.84, "h": 17.38},
+                ],
+            ),
+            Screenshot(
+                "shots/new-key.png",
+                "Make a key: it comes with the setup to paste into the assistant",
+                [{"x": 21.88, "y": 25.0, "w": 74.69, "h": 49.9}],
+            ),
+        ]
+        if Screenshot
+        else []
+    )
