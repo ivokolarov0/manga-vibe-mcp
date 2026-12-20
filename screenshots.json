@@ -1,0 +1,19 @@
+{
+  "plugin": "mcp",
+  "theme": "dark",
+  "shots": [
+    {"image": "mcp/shots/settings.png",
+     "caption": "Adds Remote control to Settings, for each account",
+     "page": "#/settings"},
+    {"image": "mcp/shots/remote-control.png",
+     "caption": "The address to give an assistant, and a key for each assistant you use",
+     "page": "#/settings/remote",
+     "highlight": [".mcp-card"]},
+    {"image": "mcp/shots/new-key.png",
+     "caption": "Make a key: it comes with the setup to paste into the assistant",
+     "page": "#/settings/remote",
+     "steps": [{"fill": [".mcp-add input", "Claude on my laptop"]}, {"click": ".mcp-add button"},
+               {"wait_for": ".mcp-new .mcp-pre"}, {"wait": 300}],
+     "highlight": [".mcp-new"]}
+  ]
+}
