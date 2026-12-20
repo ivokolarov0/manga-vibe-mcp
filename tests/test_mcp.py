@@ -620,6 +620,40 @@ def test_feeds_stats_and_releases_tools(client, key):
         client.put("/api/plugins/release-calendar", json={"enabled": True})
 
 
+@pytest.mark.skipif(
+    getattr(__import__("app.plugins").plugins, "API_VERSION", 0) < 85,
+    reason="needs MangaVibe with notifications (Plugin API 85, issue #513)",
+)
+def test_notifications_tools(client, key):
+    from app import notifications as inbox
+    from app.models import Notification
+
+    with SessionLocal() as db:
+        db.query(Notification).delete()
+        inbox.send(db, "library", "Two new books", to=1)
+        inbox.send(db, "updates", "A new version", to=1)
+        db.commit()
+    mcp = Mcp(client, key)
+    try:
+        got = mcp.ok("notifications")
+        assert [n["title"] for n in got["items"]] == ["A new version", "Two new books"]
+        assert got["unread_total"] == 2 and "version" not in got
+        first = got["items"][0]["id"]
+        mcp.ok("notifications_change", action="read", id=first)
+        assert [n["title"] for n in mcp.ok("notifications", unread=True)["items"]] == ["Two new books"]
+        mcp.ok("notifications_change", action="delete", category="library")
+        assert [n["title"] for n in mcp.ok("notifications")["items"]] == ["A new version"]
+        assert mcp.call("notifications_change", action="mute")["isError"]  # which category?
+        if hasattr(inbox, "muted"):  # muting: Plugin API 89
+            assert mcp.ok("notifications_change", action="mute", category="library") == {"categories": ["library"]}
+            assert mcp.ok("notifications")["muted"] == ["library"]
+            assert mcp.ok("notifications_change", action="unmute", category="library") == {"categories": []}
+    finally:
+        with SessionLocal() as db:
+            db.query(Notification).delete()
+            db.commit()
+
+
 def test_keys_hash_only():
     with SessionLocal() as db:
         row, token = keys.create(db, 1, "x")
