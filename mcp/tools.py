@@ -646,6 +646,11 @@ SETTINGS = {
     ),
     "auto_match": ("Match new series automatically", [True, False]),
     "match_threshold": ("Auto-accept match score (0-100)", None),
+    "metadata_order": (
+        "Metadata sources' order: a list of provider plugin ids, the first is the main source "
+        '(e.g. ["anilist", "mangaupdates", "mangabaka"]; ids from GET /api/metadata/providers; [] = the default)',
+        None,
+    ),
     "include_adult": ("Include adult results from AniList", [True, False]),
     "auto_update": ("Check for a new version once a day", [True, False]),
 }
