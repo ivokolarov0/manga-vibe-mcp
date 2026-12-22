@@ -368,9 +368,12 @@ def test_acts_as_its_person(client, mcp_on):
     assert client.put("/api/plugins/accounts", json={"enabled": True}).status_code == 200
     other = TestClient(app)
     try:
-        client.post(f"{A}/setup", json={"name": "Ivo", "password": "secret1"})
-        assert client.post(f"{A}/accounts", json={"name": "Kid", "password": "kid1", "admin": False}).status_code == 200
-        assert other.post(f"{A}/login", json={"name": "Kid", "password": "kid1"}).status_code == 200
+        client.post(f"{A}/setup", json={"name": "Ivo", "password": "secret-1"})
+        assert (
+            client.post(f"{A}/accounts", json={"name": "Kid", "password": "kid-pass", "admin": False}).status_code
+            == 200
+        )
+        assert other.post(f"{A}/login", json={"name": "Kid", "password": "kid-pass"}).status_code == 200
         kid_key = other.post(f"{M}/keys", json={"name": "Kid's"}).json()["key"]
         assert kid_key.startswith("mvk_2_")
         assert client.get(f"{M}/keys").json() == []  # each person sees only their own
