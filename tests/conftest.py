@@ -17,6 +17,8 @@ import shutil
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parent.parent
 PLUGIN = REPO / "mcp"  # the plugin folder, as it is installed
 APP = Path(os.environ.get("MANGAVIBE_DIR") or REPO.parent / "manga-vibe").resolve()
@@ -28,3 +30,23 @@ from tests.conftest import TMP, client  # noqa: E402,F401  (the app's: sets DATA
 
 # install the plugin the way an owner does: its folder in <data>/plugins/
 shutil.copytree(PLUGIN, TMP / "data" / "plugins" / "mcp", ignore=shutil.ignore_patterns("__pycache__"))
+
+
+@pytest.fixture(scope="session", autouse=True)
+def moved_plugins(client):
+    """Collections, Reading stats, Saved searches...: the tools use them, and they have repos of their own now.
+    Installed from GitHub at the releases the app names, as an update does. An app that still has them built in
+    names none."""
+    from app import plugin_sources
+    from app.db import SessionLocal, get_setting, set_setting
+    from app.plugins import MOVED, manager
+
+    moved = {pid for pid, m in MOVED.items() if "version" in m}
+    if not moved:
+        return
+    with SessionLocal() as db:
+        set_setting(db, "plugins_known", sorted({*get_setting(db, "plugins_known", []), *moved}))
+        db.commit()
+        manager.load_switches(db)
+        plugin_sources.install_moved(db)
+    assert moved <= set(manager.plugins), plugin_sources.move_errors
